@@ -43,7 +43,7 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     const clearance = await lastRow.evaluate(row => row.closest('#grid').querySelector('.ag-body-viewport').getBoundingClientRect().bottom - row.getBoundingClientRect().bottom);
     assert.ok(clearance >= 99, `Expected 100px below the final real row, got ${clearance}`);
     assert.match(await frame.locator('#record-count').textContent(), /^40 rows, 2 columns$/);
-    await lastRow.locator('[col-id="name"]').click();
+    await lastRow.getByRole('gridcell', { name: 'Row 40', exact: true }).click();
     await frame.locator('#more-actions').tap();
     const rootMenu = frame.locator('[data-popright-menu]:not([data-popright-submenu])');
     assert.equal(await rootMenu.getByRole('menuitem', { name: 'Reset', exact: true }).getAttribute('aria-disabled'), 'true');
@@ -56,7 +56,7 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     await frame.locator('#more-actions').tap();
     await rootMenu.getByRole('menuitem', { name: 'Insert', exact: true }).tap();
     await frame.locator('[data-popright-submenu]').waitFor();
-    await frame.locator('[data-popright-submenu]').getByRole('menuitem', { name: 'Row After', exact: true }).tap();
+    await frame.locator('[data-popright-submenu]').getByRole('menuitem', { name: 'Row after', exact: true }).tap();
     await frame.locator('#record-count').filter({ hasText: '40 rows' }).waitFor();
     await page.setViewportSize({ width: 320, height: 740 });
     await frame.locator('#more-actions').click();
@@ -73,7 +73,7 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     await frame.locator('body:not([data-compact])').waitFor();
     assert.equal(await frame.locator('.file-meta').isVisible(), true);
     await frame.locator('#grid .ag-body-viewport').evaluate(el => { el.scrollTop = 0; });
-    const firstCell = frame.locator('#grid .ag-row[row-index="0"] [col-id="name"]');
+    const firstCell = frame.locator('#grid .ag-row[row-index="0"] [aria-colindex="1"]');
     await firstCell.dblclick();
     const editor = frame.locator('.ag-cell-inline-editing input');
     await editor.fill('Still editing');
@@ -96,9 +96,11 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     await frame.locator('#csv-options[hidden]').waitFor({ state: 'attached' });
     await frame.locator('#csv-options').evaluate(button => button.click());
     assert.equal(await frame.locator('#csv-options-dialog').evaluate(dialog => dialog.open), false);
+    await page.setViewportSize({ width: 200, height: 844 });
     await frame.locator('#more-actions').click();
     assert.equal(await rootMenu.getByRole('menuitem', { name: 'Options', exact: true }).count(), 0);
     await frame.locator('#record-count').click();
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: path.join(output, 'compact-hosted-viewer.png') });
     await page.goto(base + (options['viewer-path'] || '/index.html'));
     await page.locator('#file-input:not(:disabled)').waitFor();

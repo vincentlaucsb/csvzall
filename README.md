@@ -600,6 +600,7 @@ release runner.
 |---|---|---|---|
 | [AG Grid Community](https://www.ag-grid.com/javascript-data-grid/getting-started/) ^32.3.3 | [AG Grid Ltd.](https://www.ag-grid.com/) | Interactive grid for the experimental csvzall Browser web app | npm dependency under `src/viewer_wasm/web` |
 | [Vite](https://vite.dev/) ^6.0.0 | [Evan You](https://github.com/yyx990803) and contributors | Bundles csvzall Browser for local preview and GitHub Pages deployment | npm dev dependency under `src/viewer_wasm/web` |
+| [Playwright](https://playwright.dev/) | [Microsoft](https://github.com/microsoft/playwright) | Tests the browser viewer and captures screenshots | npm dev dependency under `src/viewer_wasm/web` |
 | [Emscripten](https://emscripten.org/) | [Emscripten contributors](https://github.com/emscripten-core/emscripten) | Builds the experimental browser CSV editor release asset | Local Emscripten SDK for development; GitHub Actions clones `emscripten-core/emsdk` for CI/release builds |
 
 ### Tests

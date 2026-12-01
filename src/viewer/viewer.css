@@ -530,6 +530,10 @@ button:disabled {
 }
 
 .ag-theme-alpine .ag-root-wrapper,
+.csvzall-generated-header .ag-header-cell-text {
+  font-style: italic;
+}
+
 .ag-theme-alpine .ag-header,
 .ag-theme-alpine .ag-row,
 .ag-theme-alpine .ag-center-cols-viewport,

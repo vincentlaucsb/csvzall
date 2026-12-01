@@ -9,13 +9,16 @@
     "build": "npm run copy:wasm && vite build",
     "artifact": "npm run build && node ../../../scripts/package_wasm_viewer.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "playwright test",
+    "screenshots": "playwright test --grep @screenshots"
   },
   "dependencies": {
     "ag-grid-community": "^32.3.3",
     "popright": "file:../../../vendor/popright"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.0",
     "vite": "^6.0.0"
   }
 }

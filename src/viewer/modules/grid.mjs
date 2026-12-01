@@ -83,7 +83,8 @@ export function rowsToObjects(columns, rows, offset = 0, rowIds, changes) {
     row[sourceRowId] = rowIds ? rowIds[index] : offset + index;
     const change = changesById?.get(row[sourceRowId]);
     if (change?.inserted) row[insertedRow] = true;
-    if (change?.columns.length) row[editedColumns] = new Set(change.columns);
+    const edited = change?.columnIds ?? change?.columns;
+    if (edited?.length) row[editedColumns] = new Set(edited);
     return row;
   });
 }

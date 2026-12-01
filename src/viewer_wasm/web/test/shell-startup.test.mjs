@@ -58,6 +58,7 @@ function countFixture(rowCount) {
   const node = { textContent: '' };
   const context = {
     recordCountNode: node, recovery: [], resultMode: false, viewGeneration: 0, rowCount: 0, rowRevision: 0, activeColumns: [],
+    indexTimer: undefined, sortRevision: 0, window: { clearTimeout }, scheduleIndex() {},
     document: { getElementById: () => ({}) }, gridApi: { applyColumnState() {} },
     pendingCellEdits: new Set(), pendingEntryCount: 0, requestAnimationFrame: fn => frames.push(fn),
     setDatasource(value) { context.datasource = value; },
@@ -65,7 +66,7 @@ function countFixture(rowCount) {
     rowsToObjects: () => [], makeEntryRow: () => ({}), setGridColumnDefs() {}, setDirty() {}, setStatus() {}, hostBridge: null,
   };
   const functions = factory.body.body.filter(n => n.type === 'FunctionDeclaration' &&
-    ['loadView', 'applySchema', 'updateRecordCount', 'displayedRowCount'].includes(n.id.name));
+    ['loadView', 'applySchema', 'applyColumns', 'publishIndex', 'updateRecordCount', 'displayedRowCount'].includes(n.id.name));
   runInNewContext(functions.map(n => source.slice(n.start, n.end)).join('\n'), context);
   const schema = { columns: ['id'], rowCount };
   context.loadView(schema, 'sample.csv', { deferInitialCount: true });

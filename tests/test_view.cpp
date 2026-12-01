@@ -7,6 +7,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <cerrno>
@@ -18,6 +19,8 @@
 #include "../vendor/httplib/httplib.h"
 
 #include "../src/pipeline/commands/view.hpp"
+#include "../src/pipeline/commands/view/json.hpp"
+#include "../src/pipeline/commands/view/sql.hpp"
 #include "common_test_utils.hpp"
 
 using namespace csvzall;
@@ -260,7 +263,7 @@ TEST_CASE("view: auto mode uses row-offset paging for ordinary files") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Auto;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
   REQUIRE(data.mode() == pipeline::commands::CsvViewDataMode::Paged);
@@ -284,7 +287,7 @@ TEST_CASE("view: forced paged mode keeps row-offset paging for ordinary files") 
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
   REQUIRE(data.mode() == pipeline::commands::CsvViewDataMode::Paged);
@@ -304,10 +307,10 @@ TEST_CASE("view: serves token-gated schema and row pages over localhost") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -413,7 +416,7 @@ TEST_CASE("view: serves token-gated schema and row pages over localhost") {
   REQUIRE(schema->status == 200);
   REQUIRE(
       schema->body ==
-      R"({"file":"csvzall_view_server.csv","columns":["name","value"],"readOnly":true,"editable":false,"mode":"paged","totalRows":3,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
+      R"({"file":"csvzall_view_server.csv","columns":["name","value"],"columnIds":["@csvzall:0","@csvzall:1"],"generatedColumns":[false,false],"indexComplete":true,"readOnly":true,"editable":false,"mode":"paged","totalRows":3,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
 
   const auto rows = client.Get("/api/rows?offset=1&limit=1", headers);
   REQUIRE(rows);
@@ -514,10 +517,10 @@ TEST_CASE("view: Add chart endpoint creates heatmap config without editing CSV")
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -582,10 +585,10 @@ TEST_CASE("view: Add chart endpoint creates markdown table config and output") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -645,10 +648,10 @@ TEST_CASE("view edit: save regenerates runOnSave markdown table outputs") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token", {}, obsidian}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   client.set_connection_timeout(2, 0);
@@ -701,10 +704,10 @@ TEST_CASE("view: Add chart endpoint keeps config-only sql when the form omits it
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   client.set_connection_timeout(2, 0);
@@ -779,10 +782,10 @@ TEST_CASE("view: Add chart endpoint lists and upserts current CSV charts") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -849,10 +852,10 @@ TEST_CASE("view: Add chart endpoint creates bar chart configs") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -895,10 +898,10 @@ TEST_CASE("view: Add chart endpoint creates multi-value heatmap configs") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -939,10 +942,10 @@ TEST_CASE("view: Add chart endpoint returns CLI validation errors before writing
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -979,10 +982,10 @@ TEST_CASE("view: Add chart endpoint returns heatmap render diagnostics") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -1016,10 +1019,10 @@ TEST_CASE("view: developer asset directory overrides first-party embedded viewer
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token", asset_dir.string()}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -1074,12 +1077,12 @@ TEST_CASE("view: developer asset directory resolves relative to source tree") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
   const auto old_cwd = std::filesystem::current_path();
   std::filesystem::current_path(std::filesystem::temp_directory_path());
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   const auto start_result = server.Start({0, false, false, "test-token", "src/viewer"});
   std::filesystem::current_path(old_cwd);
   REQUIRE(start_result == 0);
@@ -1106,10 +1109,10 @@ TEST_CASE("view: compatibility materialized mode uses paged backend") {
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
 
   httplib::Client client("127.0.0.1", server.bound_port());
@@ -1143,10 +1146,10 @@ TEST_CASE("view edit: cell edits persist through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1173,6 +1176,21 @@ TEST_CASE("view edit: cell edits persist through save") {
   std::filesystem::remove(path);
 }
 
+TEST_CASE("view row serialization preserves embedded NULs and empty text") {
+  const auto path = WriteTempCsv("name,detail\nsample,\n", "csvzall_view_text_lengths.csv");
+  pipeline::RunOptions options;
+  pipeline::RunStats stats;
+  auto data = pipeline::commands::CsvViewData::Open(path.string(), options, tests::MakeNullLogger(), stats);
+  data.edit_cell(0, "name", std::string("a\0b", 3));
+
+  namespace view = pipeline::commands::view_internal;
+  const auto page = view::BuildRowsJson(data, 0, 1, {}, {});
+  CHECK(page.find(R"("rows":[["a\u0000b",""]])") != std::string::npos);
+  const auto sql = view::BuildSqlQueryResultJson(data, "SELECT hex(name), typeof(detail), length(detail) FROM data");
+  CHECK(sql.find(R"("rows":[["610062","text","0"]])") != std::string::npos);
+  std::filesystem::remove(path);
+}
+
 TEST_CASE("view edit: save follows a source file renamed on disk") {
   const auto dir = TempDir("csvzall_view_edit_renamed_source");
   const auto path = dir / "before.csv";
@@ -1186,10 +1204,10 @@ TEST_CASE("view edit: save follows a source file renamed on disk") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1201,7 +1219,7 @@ TEST_CASE("view edit: save follows a source file renamed on disk") {
   REQUIRE(schema->status == 200);
   REQUIRE(
       schema->body ==
-      R"({"file":"after.csv","columns":["name","value"],"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
+      R"({"file":"after.csv","columns":["name","value"],"columnIds":["@csvzall:0","@csvzall:1"],"generatedColumns":[false,false],"indexComplete":true,"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
 
   const auto edit = client.Post(
       "/api/edit-cell", headers, R"({"row":1,"column":"value","value":"25"})",
@@ -1228,10 +1246,10 @@ TEST_CASE("view edit: row deletion persists through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1258,10 +1276,10 @@ TEST_CASE("view edit: arbitrary row insertion persists through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1291,10 +1309,10 @@ TEST_CASE("view edit: row swaps persist through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1324,10 +1342,10 @@ TEST_CASE("view edit: column insertion persists through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1358,10 +1376,10 @@ TEST_CASE("view edit: column deletion persists through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1391,10 +1409,10 @@ TEST_CASE("view edit: column rename persists through save") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1425,10 +1443,10 @@ TEST_CASE("view edit: save applies column order with pending edits atomically") 
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1449,7 +1467,7 @@ TEST_CASE("view edit: save applies column order with pending edits atomically") 
   REQUIRE(schema->status == 200);
   REQUIRE(
       schema->body ==
-      R"({"file":"csvzall_view_edit_reorder_column.csv","columns":["value","name","note"],"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
+      R"({"file":"csvzall_view_edit_reorder_column.csv","columns":["value","name","note"],"columnIds":["@csvzall:2","@csvzall:0","@csvzall:1"],"generatedColumns":[false,false,false],"indexComplete":true,"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
 
   const auto rows = client.Get("/api/rows?offset=0&limit=2", headers);
   REQUIRE(rows);
@@ -1474,10 +1492,10 @@ TEST_CASE("view edit: reset reloads source from disk and discards unsaved change
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1502,7 +1520,7 @@ TEST_CASE("view edit: reset reloads source from disk and discards unsaved change
   REQUIRE(schema->status == 200);
   REQUIRE(
       schema->body ==
-      R"({"file":"csvzall_view_edit_reset.csv","columns":["name","value"],"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
+      R"({"file":"csvzall_view_edit_reset.csv","columns":["name","value"],"columnIds":["@csvzall:0","@csvzall:1"],"generatedColumns":[false,false],"indexComplete":true,"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
 
   const auto rows = client.Get("/api/rows?offset=0&limit=2", headers);
   REQUIRE(rows);
@@ -1520,10 +1538,10 @@ TEST_CASE("view edit: save is token-gated and read-only mode rejects mutations")
   pipeline::RunOptions options;
   options.input_path = path.string();
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1549,10 +1567,10 @@ TEST_CASE("view edit: save refuses when source file changed externally") {
   options.input_path = path.string();
   options.view_edit = true;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(
+  auto data = pipeline::commands::CsvViewData::Open(
       path.string(), options, tests::MakeNullLogger(), stats);
 
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};
@@ -1595,8 +1613,8 @@ TEST_CASE("view: chart previews render current options without saving or overwri
   options.input_path = path.string();
   options.view_mode = pipeline::ViewModeSelection::Paged;
   pipeline::RunStats stats;
-  const auto data = pipeline::commands::CsvViewData::Open(path.string(), options, tests::MakeNullLogger(), stats);
-  pipeline::commands::ViewServer server(data, tests::MakeNullLogger());
+  auto data = pipeline::commands::CsvViewData::Open(path.string(), options, tests::MakeNullLogger(), stats);
+  pipeline::commands::ViewServer server(std::move(data), tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, false, "test-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   httplib::Headers headers{{"X-Session-Token", "test-token"}};

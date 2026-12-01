@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 
 namespace {
 struct CsvFixture {
@@ -86,20 +87,30 @@ TEST_CASE("view dialect: headerless edits and structural changes never serialize
 }
 
 TEST_CASE("view dialect: conversion preserves values and subsequent saves use selected dialect", "[view-dialect]") {
-  CsvFixture file("\xEF\xBB\xBFname;note\na;\"x,y\"\n");
+  CsvFixture file("\xEF\xBB\xBFname;note\r\na;\"x,y\"\r\n");
   auto data = file.open();
   data.set_csv_options(",", "'", true);
-  CHECK(file.bytes() == "\xEF\xBB\xBFname;note\na;\"x,y\"\n");
+  CHECK(file.bytes() == "\xEF\xBB\xBFname;note\r\na;\"x,y\"\r\n");
   data.save();
-  CHECK(file.bytes() == "\xEF\xBB\xBFname,note\na,'x,y'\n");
+  CHECK(file.bytes() == "\xEF\xBB\xBFname,note\r\na,'x,y'\r\n");
   data.edit_cell(0, "name", "b,c");
   data.save();
-  CHECK(file.bytes() == "\xEF\xBB\xBFname,note\n'b,c','x,y'\n");
+  CHECK(file.bytes() == "\xEF\xBB\xBFname,note\r\n'b,c','x,y'\r\n");
   data.set_csv_options("|", "\"", false);
   data.reset();
   CHECK(data.delimiter() == ",");
   CHECK(data.quote() == "'");
   CHECK(data.has_headers());
+}
+
+TEST_CASE("view save: projection retains multiple escaped fields from one row", "[view-dialect]") {
+  CsvFixture file("id,first,second\nrow,\"one \"\"quoted\"\"\",\"two \"\"quoted\"\"\"\n");
+  auto data = file.open();
+  data.set_csv_options(";", "\"", true);
+  const auto ids = data.column_ids();
+  data.save({ids.at(2), ids.at(0), ids.at(1)});
+  CHECK(file.bytes() == "second;id;first\n\"two \"\"quoted\"\"\";row;\"one \"\"quoted\"\"\"\n");
+  CHECK(data.read_rows(0, 1) == std::vector<std::vector<std::string>>{{"two \"quoted\"", "row", "one \"quoted\""}});
 }
 
 TEST_CASE("view dialect: single rows, empty cells and empty sources", "[view-dialect]") {
@@ -172,7 +183,7 @@ TEST_CASE("view dialect: synthetic labels beyond Z and failed options are safe",
   CHECK(data.headers().at(25) == "Z");
   CHECK(data.headers().at(26) == "AA");
   CHECK(data.headers().at(27) == "AB");
-  CHECK_THROWS(data.set_csv_options(";", "'", true));
+  CHECK_THROWS(data.set_csv_options(";", ";", true));
   CHECK(data.delimiter() == ",");
   CHECK_FALSE(data.has_headers());
   CHECK(data.row_count() == 2);
@@ -188,9 +199,9 @@ TEST_CASE("view dialect: native options endpoint validates authentication and pr
   CsvFixture file("\xEF\xBB\xBFname;note\nalice;'two;values'\n");
   csvzall::pipeline::RunOptions options;
   csvzall::pipeline::RunStats stats;
-  const auto data = csvzall::pipeline::commands::CsvViewData::Open(
+  auto data = csvzall::pipeline::commands::CsvViewData::Open(
       file.path.string(), options, csvzall::tests::MakeNullLogger(), stats);
-  csvzall::pipeline::commands::ViewServer server(data, csvzall::tests::MakeNullLogger());
+  csvzall::pipeline::commands::ViewServer server(std::move(data), csvzall::tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "dialect-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   const httplib::Headers headers{{"X-Session-Token", "dialect-token"}};
@@ -233,7 +244,8 @@ TEST_CASE("view dialect: native options endpoint validates authentication and pr
   server.Stop();
   CHECK(server.Wait() == 0);
 
-  csvzall::pipeline::commands::ViewServer readonly(data, csvzall::tests::MakeNullLogger());
+  csvzall::pipeline::commands::ViewServer readonly(csvzall::pipeline::commands::CsvViewData::Open(
+      file.path.string(), options, csvzall::tests::MakeNullLogger(), stats), csvzall::tests::MakeNullLogger());
   REQUIRE(readonly.Start({0, false, false, "dialect-token"}) == 0);
   httplib::Client readonly_client("127.0.0.1", readonly.bound_port());
   const auto denied = readonly_client.Post("/api/csv-options", headers, "{}", "application/json");
@@ -247,30 +259,37 @@ TEST_CASE("view dialect: native options endpoint validates authentication and pr
 }
 
 
-TEST_CASE("view dialect: wider rows force headerless mode without losing records", "[view-dialect]") {
+TEST_CASE("view dialect: generated columns preserve the header and ragged widths", "[view-dialect]") {
   for (const char separator : {',', '\t'}) {
     const std::string d(1, separator);
-    CsvFixture file("a" + d + "b\n1" + d + "2\n3" + d + "4" + d + "EXTRA\n5" + d + "6\n7\n");
-    const auto original = file.bytes();
+    CsvFixture file("a" + d + "\n1" + d + "2\n3" + d + "4" + d + "EXTRA\n5" + d + "6\n7\n");
     auto data = file.open(csv::CSVFormat().delimiter(separator).header_row(0));
-    CHECK_FALSE(data.has_headers());
-    CHECK(data.headers() == std::vector<std::string>{"A", "B", "C"});
-    CHECK(data.row_count() == 5);
-    CHECK(data.headers_disabled_reason().find("3 versus 2") != std::string::npos);
-    CHECK(data.headers_disabled_reason().find("Add missing header names") != std::string::npos);
-    const std::vector<std::vector<std::string>> expected{{"a", "b", ""}, {"1", "2", ""},
-        {"3", "4", "EXTRA"}, {"5", "6", ""}, {"7", "", ""}};
+    CHECK(data.has_headers());
+    CHECK(data.headers() == std::vector<std::string>{"a", "", "Column 3"});
+    CHECK(data.generated_columns() == std::vector<bool>{false, false, true});
+    CHECK(data.row_count() == 4);
+    const std::vector<std::vector<std::string>> expected{
+        {"1", "2", ""}, {"3", "4", "EXTRA"}, {"5", "6", ""}, {"7", "", ""}};
     CHECK(data.read_rows(0, 100) == expected);
+    const auto original_ids = data.column_ids();
+    data.set_csv_options(d, "\"", false);
+    data.set_csv_options(d, "\"", true);
+    CHECK(data.headers() == std::vector<std::string>{"a", "", "Column 3"});
+    CHECK(data.generated_columns() == std::vector<bool>{false, false, true});
+    CHECK(data.column_ids() == original_ids);
     for (std::size_t index = 0; index < expected.size(); ++index) {
       CHECK(data.read_rows(index, 1).at(0) == expected[index]);
     }
-    CHECK_THROWS(data.set_csv_options(d, "\"", true));
-    CHECK(file.bytes() == original);
-    CHECK(data.read_rows(0, 100) == expected);
-    data.edit_cell(2, "C", "kept");
+    const auto extra_id = data.column_ids().at(2);
+    data.edit_cell(1, extra_id, "kept");
     data.save();
-    CHECK(file.bytes() == "a" + d + "b" + d + "\n1" + d + "2" + d + "\n3" + d + "4" + d + "kept\n5" + d + "6" + d + "\n7" + d + d + "\n");
-    CHECK(data.row_count() == 5);
+    CHECK(file.bytes() == "a" + d + "\n1" + d + "2\n3" + d + "4" + d + "kept\n5" + d + "6\n7\n");
+    CHECK(data.column_ids().at(2) == extra_id);
+    data.rename_column(extra_id, "extra");
+    data.save();
+    CHECK(file.bytes() == "a" + d + d + "extra\n1" + d + "2\n3" + d + "4" + d + "kept\n5" + d + "6\n7\n");
+    CHECK(data.generated_columns() == std::vector<bool>{false, false, false});
+    CHECK(data.column_ids().at(2) == extra_id);
   }
 }
 
@@ -288,61 +307,177 @@ TEST_CASE("view dialect: shorter records retain headers and page without skippin
   CHECK(data.read_rows(0, 100) == expected);
 }
 
-TEST_CASE("view dialect: correcting the first row restores header availability", "[view-dialect]") {
-  CsvFixture file("a,b\n1,2,3\n");
-  auto data = file.open();
-  REQUIRE_FALSE(data.has_headers());
-  REQUIRE_FALSE(data.headers_disabled_reason().empty());
-  data.edit_cell(0, "C", "c");
-  CHECK_THROWS(data.set_csv_options(",", "\"", true));
-  data.save();
-  CHECK(data.headers_disabled_reason().empty());
-  data.set_csv_options(",", "\"", true);
-  CHECK(data.headers() == std::vector<std::string>{"a", "b", "c"});
-  CHECK(data.row_count() == 1);
-  CHECK(data.read_rows(0, 1).at(0) == std::vector<std::string>{"1", "2", "3"});
-  data.save();
-  CHECK(file.bytes() == "a,b,c\n1,2,3\n");
-  CHECK(file.open().has_headers());
-}
-
-TEST_CASE("view dialect: correcting input parsing clears the header restriction without writing", "[view-dialect]") {
+TEST_CASE("view dialect: explicit input parsing can change the header shape", "[view-dialect]") {
   CsvFixture file("a;b,c\n1;2,3,extra\n");
   auto data = file.open(csv::CSVFormat().delimiter(',').header_row(0));
-  REQUIRE_FALSE(data.headers_disabled_reason().empty());
+  REQUIRE(data.generated_columns() == std::vector<bool>{false, false, true});
   const auto original = file.bytes();
   data.read_csv_options(";", "\"", true);
   CHECK(data.has_headers());
-  CHECK(data.headers_disabled_reason().empty());
+  CHECK(data.generated_columns() == std::vector<bool>{false, false});
   CHECK(file.bytes() == original);
   CHECK(data.read_rows(0, 1).at(0) == std::vector<std::string>{"1", "2,3,extra"});
 }
 
-TEST_CASE("view dialect: native API reports and enforces header restriction", "[view-dialect]") {
-  CsvFixture file("a,b\n1,2\n3,4,EXTRA\n5,6\n");
+TEST_CASE("view: index continuation widens a native page without shifting its rows", "[view-dialect]") {
+  std::string bytes = "a,b\n";
+  for (int i = 0; i < 5100; ++i) bytes += std::to_string(i) + ",v\n";
+  bytes += "5100,late,EXTRA\n";
+  CsvFixture file(bytes);
   csvzall::pipeline::RunOptions options;
   csvzall::pipeline::RunStats stats;
-  const auto data = csvzall::pipeline::commands::CsvViewData::Open(
+  auto data = csvzall::pipeline::commands::CsvViewData::Open(
       file.path.string(), options, csvzall::tests::MakeNullLogger(), stats);
-  csvzall::pipeline::commands::ViewServer server(data, csvzall::tests::MakeNullLogger());
+  CHECK_FALSE(data.index_complete());
+  CHECK(data.row_count() == 500);
+  const auto first_id = data.column_ids().front();
+  csvzall::pipeline::commands::ViewServer server(std::move(data), csvzall::tests::MakeNullLogger());
   REQUIRE(server.Start({0, false, true, "ragged-token"}) == 0);
   httplib::Client client("127.0.0.1", server.bound_port());
   const httplib::Headers headers{{"X-Session-Token", "ragged-token"}};
-  auto response = client.Get("/api/schema", headers);
+  auto response = client.Get("/api/rows?offset=0&limit=1", headers);
   REQUIRE(response);
-  CHECK(response->body.find(R"("hasHeaders":false)") != std::string::npos);
-  CHECK(response->body.find(R"("headersDisabledReason":)") != std::string::npos);
-  CHECK(response->body.find(R"("totalRows":4)") != std::string::npos);
-  response = client.Post("/api/csv-options", headers,
-      R"({"delimiter":",","quote":"\"","hasHeaders":true})", "application/json");
-  REQUIRE(response); CHECK(response->status == 400);
-  CHECK(response->body.find("Headers are disabled") != std::string::npos);
-  response = client.Get("/api/rows?offset=2&limit=1", headers);
+  CHECK(response->body.find(R"("indexComplete":false)") != std::string::npos);
+  CHECK(response->body.find(R"("totalRows":500)") != std::string::npos);
+  CHECK(response->body.find(R"("rows":[["0","v"]])") != std::string::npos);
+
+  response = client.Post("/api/index", "{}", "application/json");
   REQUIRE(response);
-  CHECK(response->body.find(R"("rows":[["3","4","EXTRA"]])") != std::string::npos);
-  server.Stop(); CHECK(server.Wait() == 0);
+  CHECK(response->status == 403);
+  response = client.Post("/api/index", headers, "{}", "application/json");
+  REQUIRE(response);
+  REQUIRE(response->status == 200);
+  CHECK(response->body.find(R"("indexComplete":false)") != std::string::npos);
+  CHECK(response->body.find(R"("totalRows":4596)") != std::string::npos);
+  CHECK(response->body.find(R"("columns":["a","b"])") != std::string::npos);
+
+  const auto renamed = file.path.parent_path() / (file.path.stem().string() + "_renamed.csv");
+  std::filesystem::rename(file.path, renamed);
+  file.path = renamed;
+  response = client.Post("/api/index", headers, "{}", "application/json");
+  REQUIRE(response);
+  REQUIRE(response->status == 200);
+  CHECK(response->body.find(R"("indexComplete":true)") != std::string::npos);
+  CHECK(response->body.find(R"("totalRows":5101)") != std::string::npos);
+  CHECK(response->body.find(R"("generatedColumns":[false,false,true])") != std::string::npos);
+  CHECK(response->body.find(first_id) != std::string::npos);
+  response = client.Get("/api/rows?offset=5100&limit=1", headers);
+  REQUIRE(response);
+  CHECK(response->body.find(R"("rows":[["5100","late","EXTRA"]])") != std::string::npos);
+  server.Stop();
+  CHECK(server.Wait() == 0);
 }
 
+TEST_CASE("view: append at EOF is distinct from inserting at the indexed bound", "[view-dialect]") {
+  std::string bytes = "a,b\n";
+  for (int i = 0; i < 510; ++i) bytes += std::to_string(i) + ",v\n";
+  bytes += "510,late,EXTRA\n";
+  CsvFixture file(bytes);
+  auto data = file.open();
+  REQUIRE_FALSE(data.index_complete());
+  data.insert_row(data.row_count(), {"prefix", "row"});
+  CHECK_FALSE(data.index_complete());
+  data.append_row({"last", "row"});
+  CHECK(data.index_complete());
+  CHECK(data.read_rows(500, 2) ==
+        std::vector<std::vector<std::string>>{{"prefix", "row", ""}, {"500", "v", ""}});
+  CHECK(data.read_rows(511, 2) ==
+        std::vector<std::vector<std::string>>{{"510", "late", "EXTRA"}, {"last", "row", ""}});
+  data.save();
+  CHECK(file.bytes().ends_with("510,late,EXTRA\nlast,row\n"));
+}
+
+TEST_CASE("view save: a missing header moved left becomes an explicit blank", "[view-dialect]") {
+  CsvFixture file("a,b\r\n1,2,wide\r\n3\r\n");
+  auto data = file.open();
+  const auto ids = data.column_ids();
+  data.save({ids.at(2), ids.at(0), ids.at(1)});
+  const auto projected = ",a,b\r\nwide,1,2\r\n,3\r\n";
+  CHECK(file.bytes() == projected);
+  CHECK(data.headers() == std::vector<std::string>{"", "a", "b"});
+  CHECK(data.column_ids() == std::vector<std::string>{ids.at(2), ids.at(0), ids.at(1)});
+  CHECK(data.generated_columns() == std::vector<bool>{false, false, false});
+  data.save();
+  CHECK(file.bytes() == projected);
+}
+
+TEST_CASE("view save: removing draft columns avoids widening previously short rows", "[view-dialect]") {
+  const std::string bytes = "a,b\n1\n";
+  CsvFixture file(bytes);
+  auto data = file.open(csv::CSVFormat().delimiter(',').header_row(0));
+  data.insert_column(1, "left", "default left");
+  data.insert_column(3, "right", "default right");
+  CHECK(data.edit_cell(0, "right", ""));
+  CHECK(data.read_rows(0, 1).at(0) == std::vector<std::string>{"1", "default left", "", ""});
+  data.delete_column("right");
+  data.delete_column("left");
+  data.save();
+  CHECK(file.bytes() == bytes);
+}
+
+TEST_CASE("view save: a byte-order mark in a first field remains data", "[view-dialect]") {
+  const std::string first_value = "\xEF\xBB\xBF" "literal";
+  CsvFixture file("ordinary,x\n" + first_value + ",y\n");
+  auto data = file.open(csv::CSVFormat().delimiter(',').no_header());
+  REQUIRE_FALSE(data.has_bom());
+  data.swap_rows(0, 1);
+  data.set_csv_options(";", "\"", false);
+  data.save();
+  CHECK(file.bytes() == "\"" + first_value + "\";y\nordinary;x\n");
+  CHECK_FALSE(data.has_bom());
+  CHECK(data.read_rows(0, 1).at(0).at(0) == first_value);
+}
+
+TEST_CASE("view row visitors preserve order and position across pages", "[view-dialect]") {
+  std::string bytes = "id,score\n";
+  for (int i = 0; i < 503; ++i) bytes += "record," + std::to_string(i) + "\n";
+  CsvFixture file(bytes);
+  auto data = file.open();
+  const auto score = data.column_ids().at(1);
+  data.finish_index();
+  data.edit_cell(502, score, "-80");
+  data.append_row({"new", "1000"});
+
+  std::vector<std::pair<std::uint64_t, std::string>> seen;
+  const auto collect = [&](auto row_id, std::span<const std::string_view> cells) {
+    seen.emplace_back(row_id, cells[1]);
+  };
+  CHECK(data.visit_rows(0, 999, collect) == 504);
+  CHECK(seen.front() == std::pair<std::uint64_t, std::string>{0, "0"});
+  CHECK(seen.at(502) == std::pair<std::uint64_t, std::string>{502, "-80"});
+
+  seen.clear();
+  CHECK(data.visit_sorted_rows(0, 999, score, true, collect) == 504);
+  CHECK(seen.front() == std::pair<std::uint64_t, std::string>{502, "-80"});
+  CHECK(seen.at(502) == std::pair<std::uint64_t, std::string>{0, "0"});
+  CHECK(seen.back() == std::pair<std::uint64_t, std::string>{503, "1000"});
+}
+
+TEST_CASE("view: SQL and edit IDs distinguish duplicate and unnamed columns", "[view-dialect]") {
+  CsvFixture file("@csvzall:1,duplicate,duplicate,\n1,2,3,4,5\n");
+  csvzall::pipeline::RunOptions options;
+  csvzall::pipeline::RunStats stats;
+  auto data = csvzall::pipeline::commands::CsvViewData::Open(
+      file.path.string(), options, csvzall::tests::MakeNullLogger(), stats);
+  REQUIRE(data.column_ids().size() == 5);
+  const auto ids = data.column_ids();
+  CHECK(ids.at(1) != "@csvzall:1");
+  CHECK(data.edit_cell(0, "@csvzall:1", "first"));
+  CHECK(data.edit_cell(0, ids.at(2), "third"));
+  CHECK(data.row_changes(0).column_ids == std::vector<std::string>{ids.at(0), ids.at(2)});
+  csvzall::pipeline::commands::ViewServer server(std::move(data), csvzall::tests::MakeNullLogger());
+  REQUIRE(server.Start({0, false, true, "schema-id-token"}) == 0);
+  httplib::Client client("127.0.0.1", server.bound_port());
+  const httplib::Headers headers{{"X-Session-Token", "schema-id-token"}};
+  const auto response = client.Post("/api/sql-query", headers, "{}", "application/json");
+  REQUIRE(response);
+  REQUIRE(response->status == 200);
+  CHECK(response->body.find(R"("columns":["@csvzall:1","duplicate","column_3","column_4","Column 5"])") !=
+        std::string::npos);
+  CHECK(response->body.find(R"("rows":[["first","2","third","4","5"]])") != std::string::npos);
+  server.Stop();
+  CHECK(server.Wait() == 0);
+}
 
 TEST_CASE("view dialect: sparse ragged samples do not collapse to an absent delimiter", "[view-dialect]") {
   for (const char separator : {',', '\t'}) {
@@ -350,9 +485,9 @@ TEST_CASE("view dialect: sparse ragged samples do not collapse to an absent deli
     CsvFixture file("cargo" + d + "destination\nGlitter" + d + "Moon\nThunder" + d + "Cloud" + d + "EXTRA\nSpoon\n");
     auto data = file.open();
     CHECK(data.delimiter() == d);
-    CHECK_FALSE(data.has_headers());
-    CHECK(data.row_count() == 4);
-    CHECK(data.read_rows(2, 1).at(0) == std::vector<std::string>{"Thunder", "Cloud", "EXTRA"});
+    CHECK(data.has_headers());
+    CHECK(data.row_count() == 3);
+    CHECK(data.read_rows(1, 1).at(0) == std::vector<std::string>{"Thunder", "Cloud", "EXTRA"});
   }
   CsvFixture single("name; literal punctuation\nplain value\nanother value\n");
   auto data = single.open();
@@ -366,15 +501,40 @@ TEST_CASE("view dialect: later records preserve an inferred delimiter despite pu
     CsvFixture file("name, role\nAlice, admin" + d + "London\nBob" + d + "Paris\nCarol" + d + "Rome\nDan" + d + "Berlin\n");
     auto data = file.open();
     CHECK(data.delimiter() == d);
-    CHECK_FALSE(data.has_headers());
-    CHECK_FALSE(data.headers_disabled_reason().empty());
+    CHECK(data.has_headers());
+    CHECK(data.generated_columns() == std::vector<bool>{false, true});
     const std::vector<std::vector<std::string>> expected{
-        {"name, role", ""}, {"Alice, admin", "London"}, {"Bob", "Paris"}, {"Carol", "Rome"}, {"Dan", "Berlin"}};
+        {"Alice, admin", "London"}, {"Bob", "Paris"}, {"Carol", "Rome"}, {"Dan", "Berlin"}};
     CHECK(data.read_rows(0, 100) == expected);
     data.save();
-    CHECK(file.bytes() == "name, role" + d + "\nAlice, admin" + d + "London\nBob" + d + "Paris\nCarol" + d + "Rome\nDan" + d + "Berlin\n");
+    CHECK(file.bytes() == "name, role\nAlice, admin" + d + "London\nBob" + d + "Paris\nCarol" + d + "Rome\nDan" + d + "Berlin\n");
     CHECK(data.read_rows(0, 100) == expected);
   }
+}
+
+TEST_CASE("view save preparation and failed reset preserve the current draft", "[view-dialect]") {
+  CsvFixture file("id,note\r\n1,original\r\n2,\"007\"");
+  auto data = file.open();
+  CHECK(data.edit_cell(0, "note", "first draft"));
+
+  const auto original_path = file.path.parent_path() / (file.path.stem().string() + "_original.csv");
+  std::filesystem::rename(file.path, original_path);
+  { std::ofstream empty(file.path, std::ios::binary); }
+  CHECK_THROWS(data.reset());
+  std::filesystem::remove(file.path);
+  std::filesystem::rename(original_path, file.path);
+  CHECK(data.read_rows(0, 1).at(0).at(1) == "first draft");
+  CHECK(data.row_changes(0).columns == std::vector<std::string>{"note"});
+
+  const auto staged = file.path.parent_path() / (file.path.stem().string() + "_staged.csv");
+  data.write_save_file(staged.string());
+  CHECK(data.edit_cell(0, "note", "latest draft"));
+  CHECK_THROWS(data.commit_save_file(staged.string()));
+  std::filesystem::remove(staged);
+  data.save();
+  CHECK(file.bytes() == "id,note\r\n1,latest draft\r\n2,\"007\"");
+  CHECK(data.row_changes(0).column_ids.empty());
+  CHECK(data.read_rows(1, 1).at(0).at(1) == "007");
 }
 
 TEST_CASE("view dialect: blank records cannot shift page offsets", "[view-dialect]") {

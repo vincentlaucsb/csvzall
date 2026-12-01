@@ -36,9 +36,9 @@ mkdirSync(output, { recursive: true });
 
     await open(true);
     await frame.getByRole('gridcell', { name: 'EXTRA', exact: true }).waitFor();
-    assert.match(await frame.locator('#record-count').textContent(), /^4 rows, 3 columns$/);
+    assert.match(await frame.locator('#record-count').textContent(), /^3 rows, 3 columns$/);
     assert.equal(await frame.locator('.ag-center-cols-container .ag-row').count(), 4);
-    await frame.getByRole('gridcell', { name: 'a', exact: true }).waitFor();
+    await frame.getByRole('columnheader', { name: 'a', exact: true }).waitFor();
     await frame.getByRole('gridcell', { name: '5', exact: true }).waitFor();
     assert.equal(await frame.locator('#csv-options').evaluate(button => button.hidden), true);
     assert.equal(await frame.locator('#csv-options').isVisible(), false);
@@ -59,9 +59,9 @@ mkdirSync(output, { recursive: true });
     await desktopOptions.waitFor();
     await desktopOptions.click();
     await frame.locator('#csv-options-dialog').waitFor();
-    assert.equal(await frame.locator('#csv-options-has-headers').isChecked(), false);
-    assert.equal(await frame.locator('#csv-options-has-headers').isDisabled(), true);
-    assert.equal(await frame.locator('#csv-options-header-warning').isVisible(), true);
+    assert.equal(await frame.locator('#csv-options-has-headers').isChecked(), true);
+    assert.equal(await frame.locator('#csv-options-has-headers').isDisabled(), false);
+    assert.equal(await frame.locator('#csv-options-header-warning').isVisible(), false);
     await frame.locator('#csv-options-cancel').click();
 
     await page.goto(base + viewerPath);
@@ -72,6 +72,6 @@ mkdirSync(output, { recursive: true });
     await page.locator('#csv-options').click();
     await page.locator('#csv-options-dialog').waitFor();
     assert.deepEqual(errors, []);
-    console.log('Mobile Options: hidden button/divider, no dialog or overflow action, four uneven rows preserved; desktop host and standalone controls retained.');
+    console.log('Mobile Options: hidden button, divider and menu action; original header and uneven rows preserved. Desktop host and standalone controls retained.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
