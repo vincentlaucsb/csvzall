@@ -40,7 +40,8 @@ export const sqlFeature = {
       writeClipboard: text => navigator.clipboard.writeText(text),
       getDirty: () => shell.dirty,
     });
-    shell.addColumnAction({ id: 'query-column', label: 'Query column', icon: 'player-play', run: column => viewer.queryColumn(column) });
+    shell.addColumnAction({ id: 'query-column', label: 'Query column', icon: 'player-play',
+      run: (column, { sqlColumn = column } = {}) => viewer.queryColumn(sqlColumn) });
     return { destroy() {
       viewer.destroy(); removeStyle();
       for (const id of ['open-sql-query', 'sqlite-query-toolbar', 'sql-grid']) node(id)?.remove();

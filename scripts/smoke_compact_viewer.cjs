@@ -43,7 +43,7 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     const clearance = await lastRow.evaluate(row => row.closest('#grid').querySelector('.ag-body-viewport').getBoundingClientRect().bottom - row.getBoundingClientRect().bottom);
     assert.ok(clearance >= 99, `Expected 100px below the final real row, got ${clearance}`);
     assert.match(await frame.locator('#record-count').textContent(), /^40 rows, 2 columns$/);
-    await lastRow.locator('[col-id="name"]').click();
+    await lastRow.getByRole('gridcell', { name: 'Row 40', exact: true }).click();
     await frame.locator('#more-actions').tap();
     const rootMenu = frame.locator('[data-popright-menu]:not([data-popright-submenu])');
     assert.equal(await rootMenu.getByRole('menuitem', { name: 'Reset', exact: true }).getAttribute('aria-disabled'), 'true');
@@ -73,7 +73,7 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     await frame.locator('body:not([data-compact])').waitFor();
     assert.equal(await frame.locator('.file-meta').isVisible(), true);
     await frame.locator('#grid .ag-body-viewport').evaluate(el => { el.scrollTop = 0; });
-    const firstCell = frame.locator('#grid .ag-row[row-index="0"] [col-id="name"]');
+    const firstCell = frame.locator('#grid .ag-row[row-index="0"] [aria-colindex="1"]');
     await firstCell.dblclick();
     const editor = frame.locator('.ag-cell-inline-editing input');
     await editor.fill('Still editing');

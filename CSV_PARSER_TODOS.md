@@ -168,3 +168,11 @@ for csv-parser follow-ups, not a committed roadmap.
 - Quote inference is inherently ambiguous for literal apostrophes. A reusable
   library inference result with confidence/evidence would help; retain explicit
   input overrides rather than silently stripping ambiguous literal text.
+
+## Indexed editing
+
+- The viewer can save ordinary row and cell edits as contiguous clean byte
+  ranges and adopt the emitted offsets. Column projections and dialect
+  conversions currently serialize in the viewer and scan that output once
+  before replacing the source. An indexed writer that applies a caller's
+  column mapping and emits matching offsets could remove that scan.

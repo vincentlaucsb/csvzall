@@ -54,10 +54,15 @@ std::string BuildSchemaJson(const CsvViewData& data, bool editable) {
   Json json;
   json["file"] = data.file_name();
   json["columns"] = data.headers();
+  json["columnIds"] = data.column_ids();
+  json["generatedColumns"] = data.generated_columns();
+  json["indexComplete"] = data.index_complete();
   json["readOnly"] = !editable;
   json["editable"] = editable;
   json["mode"] = std::string(data.mode_name());
   json["totalRows"] = data.row_count();
+  const auto aliases = ViewerSqlColumns(data);
+  if (aliases != data.headers()) json["sqlColumns"] = aliases;
   json["sqlTableName"] = kViewerSqlTableName;
   json["csvOptions"] = {{"delimiter", data.delimiter()}, {"quote", data.quote()},
                          {"hasHeaders", data.has_headers()}, {"bom", data.has_bom()}};
@@ -80,6 +85,12 @@ std::string BuildRowsJson(const CsvViewData& data,
   }
 
   Json json;
+  json["columns"] = data.headers();
+  json["columnIds"] = data.column_ids();
+  json["generatedColumns"] = data.generated_columns();
+  json["indexComplete"] = data.index_complete();
+  const auto aliases = ViewerSqlColumns(data);
+  if (aliases != data.headers()) json["sqlColumns"] = aliases;
   json["offset"] = offset;
   json["limit"] = limit;
   json["totalRows"] = data.row_count();
@@ -90,7 +101,7 @@ std::string BuildRowsJson(const CsvViewData& data,
     const auto row_id = row_ids ? (*row_ids)[i] : offset + i;
     const auto row = data.row_changes(row_id);
     if (row.inserted || !row.columns.empty()) {
-      changes.push_back({{"rowId", row_id}, {"inserted", row.inserted}, {"columns", row.columns}});
+      changes.push_back({{"rowId", row_id}, {"inserted", row.inserted}, {"columns", row.columns}, {"columnIds", row.column_ids}});
     }
   }
   if (!changes.empty()) json["changes"] = std::move(changes);

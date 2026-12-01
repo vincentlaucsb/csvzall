@@ -7,7 +7,7 @@ export function createNativeAdapter({
   let current;
   let firstPage;
   async function json(path, body, params = {}) {
-    if (body !== undefined) firstPage = undefined;
+    if (body !== undefined && path !== '/api/index') firstPage = undefined;
     if (!token) throw new Error('Missing session token. Open the viewer from csvzall.');
     const url = new URL(path, windowRef.location.origin);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
@@ -22,10 +22,12 @@ export function createNativeAdapter({
     }
     return text ? JSON.parse(text) : {};
   }
-  async function schema() {
-    const result = await json('/api/schema');
+  function rememberSchema(result) {
     current = { ...result, rowCount: result.totalRows };
     return { ...current, columns: [...current.columns] };
+  }
+  async function schema() {
+    return rememberSchema(await json('/api/schema'));
   }
   const operations = {
     editCell: 'edit-cell', insertRow: 'insert-row', deleteRow: 'delete-row', swapRows: 'swap-rows',
@@ -43,6 +45,7 @@ export function createNativeAdapter({
     postJson: (path, body = {}) => json(path, body),
     async request(type, payload = {}) {
       if (type === 'init') return schema();
+      if (type === 'advanceIndex') return rememberSchema(await json('/api/index', {}));
       if (type === 'readRows') {
         const page = firstPage;
         firstPage = undefined;
@@ -56,7 +59,7 @@ export function createNativeAdapter({
       const body = type === 'editCell'
         ? { row: payload.rowIndex, column: payload.column, value: payload.value } : payload;
       const result = await json(`/api/${operations[type]}`, body);
-      if (type === 'insertRow' && current && Number.isSafeInteger(result.totalRows)) {
+      if (type === 'insertRow' && current && current.indexComplete !== false && Number.isSafeInteger(result.totalRows)) {
         current = { ...current, totalRows: result.totalRows, rowCount: result.totalRows };
         return { ...current, columns: [...current.columns] };
       }
@@ -70,7 +73,8 @@ export function createNativeAdapter({
       return result.changed ? schema() : null;
     },
     async save({ columns }) {
-      const reordered = !columns.every((column, index) => current.columns[index] === column);
+      const naturalOrder = current.columnIds ?? current.columns;
+      const reordered = !columns.every((column, index) => naturalOrder[index] === column);
       const result = await json('/api/save', reordered ? { columns } : {});
       return { ...result, schema: await schema() };
     },

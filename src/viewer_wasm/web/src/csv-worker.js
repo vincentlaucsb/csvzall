@@ -10,6 +10,7 @@ let preparedSaveId = 0;
 
 function discardPreparedSave() {
   preparedSaveId = 0;
+  view?.discardSaveFile();
   if (moduleInstance.FS.analyzePath(preparedSavePath).exists) {
     moduleInstance.FS.unlink(preparedSavePath);
   }
@@ -68,13 +69,21 @@ function toIndex(value, fallback = 0) {
   return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : fallback;
 }
 
-function schema() {
+function indexState() {
   ensureView();
-  const columns = vectorToArray(view.headers());
   return {
-    columns,
-    fileSize: view.fileSize(),
+    columns: vectorToArray(view.headers()),
+    columnIds: view.columnIds(),
+    generatedColumns: view.generatedColumns(),
     rowCount: view.rowCount(),
+    indexComplete: view.indexComplete(),
+  };
+}
+
+function schema() {
+  return {
+    ...indexState(),
+    fileSize: view.fileSize(),
     csvOptions: { delimiter: view.delimiter(), quote: view.quote(), hasHeaders: view.hasHeaders(), bom: view.hasBom(),
       ...(view.headersDisabledReason() ? { headersDisabledReason: view.headersDisabledReason() } : {}) },
   };
@@ -128,6 +137,12 @@ const handlers = {
     return schema();
   },
 
+  advanceIndex() {
+    ensureView();
+    view.advanceIndex();
+    return schema();
+  },
+
   readRows({ offset, limit, sortColumn, sortDirection }) {
     ensureView();
     const start = Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0;
@@ -137,11 +152,12 @@ const handlers = {
         throw new Error('Invalid row sort.');
       }
       const page = view.readSortedRows(start, count, sortColumn, sortDirection === 'desc');
-      return { offset: start, rowIds: vectorToArray(page.rowIds),
+      return { ...indexState(), offset: start, rowIds: vectorToArray(page.rowIds),
         rows: rowsVectorToArrays(page.rows), changes: page.changes, totalRows: view.rowCount() };
     }
     const rows = rowsVectorToArrays(view.readRows(start, count));
     return {
+      ...indexState(),
       offset: start,
       rows,
       changes: view.readRowChanges(start, rows.length),
@@ -158,7 +174,8 @@ const handlers = {
     ensureView();
     const rowValues = arrayToVector(values);
     try {
-      view.insertRow(toIndex(row, view.rowCount()), rowValues);
+      if (row === undefined) view.appendRow(rowValues);
+      else view.insertRow(toIndex(row), rowValues);
     } finally {
       rowValues.delete?.();
     }
@@ -251,7 +268,7 @@ self.addEventListener('message', (event) => {
         throw new Error(`Unknown worker request: ${type}`);
       }
       // A newer document or edit supersedes the snapshot while the host writes.
-      if (preparedSaveId && type !== 'readRows' && type !== 'finishSave') discardPreparedSave();
+      if (preparedSaveId && !['readRows', 'advanceIndex', 'finishSave'].includes(type)) discardPreparedSave();
       return handler(payload ?? {});
     })
     .then((result) => {

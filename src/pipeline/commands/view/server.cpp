@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -77,8 +78,8 @@ void BadRequest(httplib::Response& response, std::string_view message) {
 }
 }  // namespace
 struct ViewServer::Impl {
-  explicit Impl(const CsvViewData& source_data, const LoggerCallbacks& source_logger)
-      : data(source_data), logger(source_logger) {}
+  explicit Impl(CsvViewData source_data, const LoggerCallbacks& source_logger)
+      : data(std::move(source_data)), logger(source_logger) {}
 
   Impl(const std::string& path, const LoggerCallbacks& callbacks)
       : json_file(std::in_place, std::filesystem::u8path(path)), logger(callbacks) {}
@@ -139,8 +140,8 @@ struct ViewServer::Impl {
   }
 };
 
-ViewServer::ViewServer(const CsvViewData& data, const LoggerCallbacks& logger)
-    : impl_(std::make_unique<Impl>(data, logger)) {}
+ViewServer::ViewServer(CsvViewData data, const LoggerCallbacks& logger)
+    : impl_(std::make_unique<Impl>(std::move(data), logger)) {}
 
 ViewServer::ViewServer(const std::string& path, const LoggerCallbacks& logger)
     : impl_(std::make_unique<Impl>(path, logger)) {}
@@ -335,6 +336,29 @@ void ViewServer::RegisterCsvRoutes() {
                       impl_->MaybeStopAfterRequest();
                     }));
 
+  impl_->server.Post("/api/index",
+                    impl_->WithDataLock([this](const httplib::Request& request, httplib::Response& response) {
+                      if (!impl_->HasValidToken(request)) {
+                        impl_->RejectUnauthorized(response);
+                        return;
+                      }
+                      try {
+                        impl_->data->recover_renamed_source();
+                        if (impl_->data->source_changed()) {
+                          response.status = 409;
+                          response.set_content("source file changed externally; reload before indexing\n",
+                                               "text/plain; charset=utf-8");
+                          return;
+                        }
+                        impl_->data->advance_index();
+                        response.set_content(BuildSchemaJson(*impl_->data, impl_->editable),
+                                             "application/json; charset=utf-8");
+                      } catch (const std::exception& ex) {
+                        response.status = 409;
+                        response.set_content(std::string(ex.what()) + "\n", "text/plain; charset=utf-8");
+                      }
+                    }));
+
   impl_->server.Get("/api/rows",
                     impl_->WithDataLock([this](const httplib::Request& request, httplib::Response& response) {
                       if (!impl_->HasValidToken(request)) {
@@ -353,7 +377,7 @@ void ViewServer::RegisterCsvRoutes() {
                       if (impl_->data->mode() == CsvViewDataMode::Paged && !impl_->editable) {
                         limit = std::min<std::uint64_t>(limit, kMaxRowsPerPage);
                       }
-                      if (offset < impl_->data->row_count()) {
+                      if (impl_->data->index_complete() && offset < impl_->data->row_count()) {
                         limit = std::min<std::uint64_t>(limit, impl_->data->row_count() - offset);
                       }
 
@@ -361,7 +385,7 @@ void ViewServer::RegisterCsvRoutes() {
                       const auto column = request.get_param_value("sortColumn");
                       if ((request.has_param("sortColumn") || request.has_param("sortDirection")) &&
                           ((direction != "asc" && direction != "desc") ||
-                           std::ranges::find(impl_->data->headers(), column) == impl_->data->headers().end())) {
+                           !impl_->data->has_column(column))) {
                         BadRequest(response, "invalid row sort");
                         return;
                       }
@@ -461,9 +485,11 @@ void ViewServer::RegisterCsvRoutes() {
                          return;
                        }
                        try {
-                         impl_->data->insert_row(
-                             JsonUintFieldOr(request.body, "row", impl_->data->row_count()),
-                             JsonStringArrayField(request.body, "values"));
+                         const auto values = JsonStringArrayField(request.body, "values");
+                         constexpr auto append = std::numeric_limits<std::uint64_t>::max();
+                         const auto row = JsonUintFieldOr(request.body, "row", append);
+                         if (row == append) impl_->data->append_row(values);
+                         else impl_->data->insert_row(row, values);
                          response.set_content("{\"ok\":true,\"totalRows\":" +
                                               std::to_string(impl_->data->row_count()) + "}",
                                               "application/json; charset=utf-8");

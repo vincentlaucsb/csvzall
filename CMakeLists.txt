@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(csvzall VERSION 1.0.0 LANGUAGES CXX)
+project(csvzall VERSION 1.1.0 LANGUAGES CXX)
 
 set(CSVZALL_CXX_STANDARD 23 CACHE STRING "C++ standard used by csvzall and in-tree dependencies")
 
@@ -113,6 +113,7 @@ set(CSVZALL_SIBLING_CSV_PARSER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../csv-parser")
 get_filename_component(CSVZALL_IN_REPO_CSV_PARSER_ROOT "${CSVZALL_IN_REPO_CSV_PARSER_ROOT}" ABSOLUTE)
 get_filename_component(CSVZALL_SIBLING_CSV_PARSER_ROOT "${CSVZALL_SIBLING_CSV_PARSER_ROOT}" ABSOLUTE)
 
+set(CSV_BUILD_INDEXED_EDITOR ON CACHE BOOL "Build the csv-parser indexed editing extra" FORCE)
 set(CSV_BUILD_PROGRAMS OFF CACHE BOOL "Disable csv-parser program targets" FORCE)
 set(BUILD_PYTHON OFF CACHE BOOL "Disable csv-parser Python bindings" FORCE)
 set(CSV_BUILD_SINGLE_INCLUDE_TEST OFF CACHE BOOL "Disable csv-parser single include test" FORCE)
@@ -125,6 +126,12 @@ function(csvzall_validate_csv_parser source_dir)
     message(FATAL_ERROR
       "csv-parser checkout is too old for csvzall: ${source_dir}\n"
       "Expected split DataFrame headers and native CSVRow::byte_offset().")
+  endif()
+
+  if(NOT EXISTS "${source_dir}/extras/csv_indexed.hpp")
+    message(FATAL_ERROR
+      "csv-parser checkout has no indexed CSV editor: ${source_dir}\n"
+      "Update csv-parser to a revision with the csv_indexed extra.")
   endif()
 
   file(READ "${_csvzall_csv_row}" _csvzall_csv_row_content)
@@ -186,6 +193,10 @@ else()
     "  ${CSVZALL_IN_REPO_CSV_PARSER_ROOT}")
 endif()
 
+if(NOT TARGET csv_indexed)
+  message(FATAL_ERROR "csv-parser does not provide the csv_indexed editing target. Update CSV_PARSER_ROOT.")
+endif()
+
 if(NOT TARGET csv)
   message(FATAL_ERROR "csv-parser target 'csv' was not created. Check CSV_PARSER_ROOT and version.")
 endif()
@@ -195,7 +206,8 @@ if((EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten") AND CSVZALL_ENABLE_VI
   add_executable(csvzall_viewer_wasm
     ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_wasm/viewer_wasm.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_core/indexed_csv.cpp)
-  target_link_libraries(csvzall_viewer_wasm PRIVATE csv)
+  target_link_libraries(csvzall_viewer_wasm PRIVATE csv csv_indexed)
+  target_compile_options(csv_indexed PRIVATE -fexceptions)
   target_include_directories(csvzall_viewer_wasm
     PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -783,6 +795,7 @@ function(csvzall_core_link_libraries out_var)
     ${CSVZALL_SIMDJSON_TARGET}
     ${CSVZALL_NLOHMANN_JSON_TARGET}
     csv
+    csv_indexed
     SQLiteCpp
     csvzall_sqlean)
 

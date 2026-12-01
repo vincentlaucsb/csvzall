@@ -39,11 +39,11 @@ function mount(t, initialSchema, request, backendOverrides = {}) {
     delete globalThis.requestAnimationFrame;
   });
 
-  const created = [], assigned = [], columnStates = [];
+  const created = [], assigned = [], columnStates = [], rowCounts = [];
   let gridOptions;
   let editing = false;
   let finishCount = 0;
-  const column = { getColId: () => initialSchema.columns[0] };
+  const column = { getColId: () => (initialSchema.columnIds ?? initialSchema.columns)[0] };
   const grid = {
     getColumnState: () => [], applyColumnState: state => columnStates.push(state),
     setGridOption: (key, value) => assigned.push([key, value]),
@@ -51,6 +51,7 @@ function mount(t, initialSchema, request, backendOverrides = {}) {
     getAllDisplayedColumns: () => [column],
     getEditingCells: () => editing ? [{}] : [],
     getFocusedCell: () => null, getFirstDisplayedRowIndex: () => 0,
+    setRowCount: (...args) => rowCounts.push(args),
     ensureIndexVisible() {},
     stopEditing() { editing = false; finishCount += 1; },
     refreshCells() {}, purgeInfiniteCache() {},
@@ -64,8 +65,9 @@ function mount(t, initialSchema, request, backendOverrides = {}) {
     createGrid(element, options) { gridOptions = options; created.push(options.columnDefs.map(c => c.field)); return grid; },
     createContextMenu: () => ({ update() {}, destroy() {} }),
   });
-  return { shell, created, columnStates, frames, document, window, get finishCount() { return finishCount; },
+  return { shell, created, columnStates, rowCounts, frames, document, window, get finishCount() { return finishCount; },
     setEditing(next) { editing = next; },
+    finishEdit() { editing = false; gridOptions.onCellEditingStopped({}); },
     edit(value) {
       const data = { [sourceRowId]: 0 };
       gridOptions.onCellEditRequest({ data, colDef: { field: column.getColId() }, column, node: { data }, newValue: value });
@@ -101,6 +103,50 @@ test('paging reuses the grid, column definitions and datasource and writes an un
   assert.equal(f.created.length, 1);
   assert.deepEqual(f.options('columnDefs').map(defs => defs.map(c => c.field)), [initial.columns]);
   assert.equal(f.columnStates.length, initialStateUpdates);
+  assert.equal(f.options('datasource').length, 1);
+});
+
+test('the opening page precedes continuation and generated columns wait for the active edit', async t => {
+  const initial = { file: 'ragged.csv', columns: ['name', 'Column 4', ''], columnIds: ['c0', 'c1', 'c2'],
+    generatedColumns: [false, false, false], rowCount: 500, indexComplete: false };
+  const complete = { ...initial, columns: [...initial.columns, 'Column 4'], columnIds: [...initial.columnIds, 'c3'],
+    generatedColumns: [false, false, false, true], rowCount: 850, indexComplete: true };
+  const calls = [];
+  let continueIndex;
+  const advanced = new Promise(resolve => { continueIndex = resolve; });
+  const f = mount(t, initial, async (type, { offset } = {}) => {
+    calls.push(type);
+    if (type === 'advanceIndex') { continueIndex(); return complete; }
+    const state = offset === 0 ? initial : complete;
+    return { ...state, totalRows: state.rowCount, offset, rows: [['first', 'literal', 'blank', 'generated']] };
+  });
+  await f.shell.start();
+  const [datasource] = f.options('datasource');
+  const read = offset => new Promise((resolve, reject) => datasource.getRows({
+    startRow: offset, endRow: offset + 500, sortModel: [],
+    successCallback: (rows, lastRow) => resolve({ rows, lastRow }), failCallback: reject,
+  }));
+  const first = await read(0);
+  assert.deepEqual(calls, ['readRows']);
+  assert.equal(first.rows[0].c0, 'first');
+  assert.equal(first.lastRow, undefined);
+  f.setEditing(true);
+  while (f.frames.length) f.frames.shift()();
+  assert.equal(f.document.getElementById('record-count').textContent, 'At least 500 rows, 3 columns');
+  await advanced;
+  const later = await read(500);
+  assert.equal(later.rows[0].c1, 'literal');
+  assert.equal(later.rows[0].c2, 'blank');
+  assert.equal(later.rows[0].c3, 'generated');
+  assert.equal(later.lastRow, 851);
+  assert.equal(f.options('columnDefs').length, 1);
+  assert.equal(f.finishCount, 0);
+  assert.deepEqual(f.rowCounts, [[851, true]]);
+  assert.equal(f.document.getElementById('record-count').textContent, '850 rows, 4 columns');
+  f.finishEdit();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(f.options('columnDefs').at(-1).map(({ colId, headerName }) => [colId, headerName]),
+    [['c0', 'name'], ['c1', 'Column 4'], ['c2', '(Blank header)'], ['c3', 'Column 4 (generated)']]);
   assert.equal(f.options('datasource').length, 1);
 });
 

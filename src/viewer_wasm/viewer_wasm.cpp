@@ -24,15 +24,15 @@ csv::CSVFormat DefaultViewerFormat() {
 }
 
 std::uint64_t ToRowIndex(const double value) {
-  if (!std::isfinite(value) || value < 0 ||
-      value > static_cast<double>(std::numeric_limits<std::uint64_t>::max())) {
+  const auto upper_bound = std::ldexp(1.0, std::numeric_limits<std::size_t>::digits);
+  if (!std::isfinite(value) || value < 0 || value >= upper_bound || std::trunc(value) != value) {
     throw std::runtime_error("row index out of bounds");
   }
   return static_cast<std::uint64_t>(value);
 }
 
-CsvViewData OpenCsvViewData(const std::string& path) {
-  return CsvViewData::Open(path, DefaultViewerFormat());
+CsvViewData* OpenCsvViewData(const std::string& path) {
+  return new CsvViewData(CsvViewData::Open(path, DefaultViewerFormat()));
 }
 
 double RowCount(const CsvViewData& data) {
@@ -73,6 +73,17 @@ std::vector<std::string> Headers(const CsvViewData& data) {
   return data.headers();
 }
 
+emscripten::val ColumnIds(const CsvViewData& data) {
+  return emscripten::val::array(data.column_ids());
+}
+
+emscripten::val GeneratedColumns(const CsvViewData& data) {
+  auto values = emscripten::val::array();
+  const auto& generated = data.generated_columns();
+  for (unsigned i = 0; i < generated.size(); ++i) values.set(i, generated[i]);
+  return values;
+}
+
 CsvRows ReadRows(const CsvViewData& data, const double offset, const double limit) {
   return data.read_rows(ToRowIndex(offset), ToRowIndex(limit));
 }
@@ -89,6 +100,7 @@ emscripten::val ReadChanges(const CsvViewData& data, std::uint64_t count, RowId 
     change.set("rowId", static_cast<double>(row_id));
     change.set("inserted", row.inserted);
     change.set("columns", emscripten::val::array(row.columns));
+    change.set("columnIds", emscripten::val::array(row.column_ids));
     changes.set(slot++, change);
   }
   return changes;
@@ -105,7 +117,7 @@ struct SortedRows {
   emscripten::val changes;
 };
 
-SortedRows ReadSortedRows(const CsvViewData& data, const double offset, const double limit,
+SortedRows ReadSortedRows(CsvViewData& data, const double offset, const double limit,
                           const std::string& column, bool descending) {
   auto page = data.read_sorted_rows(ToRowIndex(offset), ToRowIndex(limit), column, descending);
   auto changes = ReadChanges(data, page.row_ids.size(), [&](auto i) { return page.row_ids[i]; });
@@ -159,7 +171,7 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .field("changes", &SortedRows::changes);
 
   emscripten::class_<CsvViewData>("CsvViewData")
-      .class_function("open", &OpenCsvViewData)
+      .class_function("open", &OpenCsvViewData, emscripten::return_value_policy::take_ownership())
       .function("modeName", &ModeName)
       .function("inputPath", &InputPath)
       .function("fileName", &FileName)
@@ -172,6 +184,10 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .function("setCsvOptions", &SetCsvOptions)
       .function("readCsvOptions", &ReadCsvOptions)
       .function("rowCount", &RowCount)
+      .function("indexComplete", &CsvViewData::index_complete)
+      .function("advanceIndex", &CsvViewData::advance_index)
+      .function("columnIds", &ColumnIds)
+      .function("generatedColumns", &GeneratedColumns)
       .function("fileSize", &FileSize)
       .function("readRows", &ReadRows)
       .function("readRowChanges", &ReadRowChanges)
@@ -179,6 +195,7 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .function("editCell", &EditCell)
       .function("deleteRow", &DeleteRow)
       .function("insertRow", &InsertRow)
+      .function("appendRow", &CsvViewData::append_row)
       .function("swapRows", &SwapRows)
       .function("insertColumn", &InsertColumn)
       .function("renameColumn", &CsvViewData::rename_column)
@@ -186,6 +203,7 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .function("reset", &CsvViewData::reset)
       .function("writeSaveFile", &CsvViewData::write_save_file)
       .function("commitSaveFile", &CsvViewData::commit_save_file)
+      .function("discardSaveFile", &CsvViewData::discard_save_file)
       .function("save", &Save)
       .function("saveWithColumns", &SaveWithColumns);
 }

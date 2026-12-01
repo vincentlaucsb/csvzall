@@ -29,6 +29,7 @@ CsvIndexedFile CsvIndexedFile::Open(const std::string& input_path,
   ValidatePlainLocalViewInput(input_path, options);
   auto indexed = ::csvzall::viewer::CsvIndexedFile::Open(
       input_path, view_internal::MakeViewFormat(options), logger.verbose);
+  indexed.finish_index();
   stats.rows_processed = indexed.row_count();
   stats.bytes_processed = indexed.file_size();
   return CsvIndexedFile(std::move(indexed));
@@ -146,6 +147,13 @@ std::uint64_t CsvViewData::row_count() const {
   return data_.row_count();
 }
 
+bool CsvViewData::index_complete() const { return data_.index_complete(); }
+void CsvViewData::advance_index() { data_.advance_index(); }
+void CsvViewData::finish_index() { data_.finish_index(); }
+const std::vector<std::string>& CsvViewData::column_ids() const { return data_.column_ids(); }
+const std::vector<bool>& CsvViewData::generated_columns() const { return data_.generated_columns(); }
+bool CsvViewData::has_column(const std::string& column) const { return data_.has_column(column); }
+
 std::uint64_t CsvViewData::file_size() const {
   return data_.file_size();
 }
@@ -169,7 +177,7 @@ std::vector<std::vector<std::string>> CsvViewData::read_rows(
 }
 
 ::csvzall::viewer::CsvSortedPage CsvViewData::read_sorted_rows(
-    std::uint64_t offset, std::uint64_t limit, const std::string& column, bool descending) const {
+    std::uint64_t offset, std::uint64_t limit, const std::string& column, bool descending) {
   return data_.read_sorted_rows(offset, limit, column, descending);
 }
 
@@ -189,6 +197,10 @@ void CsvViewData::delete_row(const std::uint64_t row) {
 
 void CsvViewData::insert_row(const std::uint64_t row, const std::vector<std::string>& values) {
   data_.insert_row(row, values);
+}
+
+void CsvViewData::append_row(const std::vector<std::string>& values) {
+  data_.append_row(values);
 }
 
 void CsvViewData::swap_rows(const std::uint64_t first, const std::uint64_t second) {

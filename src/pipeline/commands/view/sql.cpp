@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 namespace csvzall::pipeline::commands::view_internal {
 namespace {
@@ -119,7 +120,7 @@ std::string BuildInsertSql(std::size_t column_count) {
 
 void LoadViewerDataIntoSqlite(SQLite::Database& db, const CsvViewData& data) {
   const auto rows = data.read_rows(0, data.row_count());
-  const auto& headers = data.headers();
+  const auto headers = ViewerSqlColumns(data);
   const auto affinities = InferAffinitiesFromRows(headers, rows);
   db.exec("PRAGMA journal_mode = OFF");
   db.exec(BuildCreateTableSql(headers, affinities));
@@ -142,7 +143,30 @@ std::string DefaultViewerSqlQuery() {
   return "SELECT *\nFROM " + std::string(kViewerSqlTableName) + "\nLIMIT 100;";
 }
 
-std::string BuildSqlQueryResultJson(const CsvViewData& data, std::string_view sql) {
+std::vector<std::string> ViewerSqlColumns(const CsvViewData& data) {
+  const auto lowercase = [](std::string name) {
+    std::ranges::transform(name, name.begin(), [](char c) {
+      return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return name;
+  };
+  const auto& names = data.headers();
+  std::unordered_set<std::string> reserved;
+  for (const auto& name : names) if (!name.empty()) reserved.insert(lowercase(name));
+  std::unordered_set<std::string> used;
+  auto aliases = names;
+  for (std::size_t i = 0; i < aliases.size(); ++i) {
+    auto& alias = aliases[i];
+    if (!alias.empty() && used.insert(lowercase(alias)).second) continue;
+    alias = "column_" + std::to_string(i + 1);
+    while (reserved.contains(lowercase(alias)) || used.contains(lowercase(alias))) alias += '_';
+    used.insert(lowercase(alias));
+  }
+  return aliases;
+}
+
+std::string BuildSqlQueryResultJson(CsvViewData& data, std::string_view sql) {
+  data.finish_index();
   auto query_text = common::Trim(std::string(sql));
   if (query_text.empty()) {
     query_text = "SELECT * FROM " + std::string(kViewerSqlTableName);
