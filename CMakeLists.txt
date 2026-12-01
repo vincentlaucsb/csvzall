@@ -391,7 +391,9 @@ if(NOT TARGET nlohmann_json::nlohmann_json AND CSVZALL_FETCH_NLOHMANN_JSON)
   message(STATUS "nlohmann/json not found; using FetchContent cache/fetch")
   FetchContent_Declare(
     nlohmann_json
-    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    # nlohmann/json v3.12.0
+    URL https://codeload.github.com/nlohmann/json/tar.gz/65ee68451d8eb2b5f3a30b410476ab83deb3289b
+    URL_HASH SHA256=13ef31d691947940a08909f8e0772f1d7d68e5da1678ee812a49c4bb0c996b2f
     UPDATE_DISCONNECTED TRUE
   )
   set(JSON_BuildTests OFF CACHE INTERNAL "")
