@@ -49,8 +49,8 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   records[editedIndex] = 'row-00020,20,"line one\r\nline two",40';
   records[6_500] += ',late value';
   const csv = () => Buffer.from([header, ...records].join('\r\n'));
-  const open = buffer => page.locator('#file-input').setInputFiles({
-    name: 'records.csv', mimeType: 'text/csv', buffer,
+  const open = (buffer, name = 'records.csv') => page.locator('#file-input').setInputFiles({
+    name, mimeType: 'text/csv', buffer,
   });
 
   await page.goto('/');
@@ -64,6 +64,9 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   await expect(generated).toHaveCount(0);
   await expect(page.locator('#loading-dialog')).toBeHidden();
   await expect(column('(Blank header)')).toBeVisible();
+  const screenshot = name => page.screenshot({ path: testInfo.outputPath(`${name}-${testInfo.project.name}.png`),
+    animations: 'disabled', caret: 'hide', scale: 'css' });
+  await screenshot('first-page');
 
   const viewport = page.locator('.ag-body-viewport');
   await viewport.evaluate(element => { element.scrollTop = 400; });
@@ -75,6 +78,7 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   expect(scrollTop).toBeGreaterThan(0);
   await page.evaluate(() => window.resumeCsvIndex());
   await expect(count).toHaveText('10,000 rows, 5 columns');
+  await expect(generated).toBeVisible();
   await expect(editor).toBeFocused();
   await expect(editor).toHaveValue('edited row');
   expect(await originalEditor.evaluate(input => input === document.activeElement)).toBe(true);
@@ -86,8 +90,7 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   expect(await viewport.evaluate(element => element.scrollTop)).toBe(scrollTop);
   await expect(generated).toHaveAttribute('aria-colindex', '5');
   expect(await column('Column 5').getAttribute('col-id')).not.toBe(await generated.getAttribute('col-id'));
-  await page.screenshot({ path: testInfo.outputPath(`progressive-${testInfo.project.name}.png`),
-    animations: 'disabled', caret: 'hide', scale: 'css' });
+  await screenshot('progressive');
 
   await cell('edited row').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move Down', exact: true }).click();
@@ -102,7 +105,8 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   expect(saved.equals(csv())).toBe(true);
   await expect(page.locator('#status')).toHaveText('Saved records.csv.');
 
-  await open(saved);
+  await open(saved, 'reopened-records.csv');
+  await expect(page.locator('#status')).toHaveText('Loaded reopened-records.csv.');
   await expect(count).toHaveText('10,000 rows, 5 columns');
   await viewport.evaluate(element => { element.scrollTop = 400; });
   await expect(cell('edited row')).toBeVisible();
@@ -113,6 +117,5 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   await expect(generated).toHaveAttribute('aria-sort', 'descending');
   await viewport.evaluate(element => { element.scrollTop = 0; });
   await expect(page.locator('.ag-center-cols-container [row-index="0"]').getByText('late value', { exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath(`generated-sort-${testInfo.project.name}.png`),
-    animations: 'disabled', caret: 'hide', scale: 'css' });
+  await screenshot('generated-sort');
 });

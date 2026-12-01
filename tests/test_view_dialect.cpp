@@ -377,6 +377,47 @@ TEST_CASE("view: append at EOF is distinct from inserting at the indexed bound",
   CHECK(file.bytes().ends_with("510,late,EXTRA\nlast,row\n"));
 }
 
+TEST_CASE("view save: a missing header moved left becomes an explicit blank", "[view-dialect]") {
+  CsvFixture file("a,b\r\n1,2,wide\r\n3\r\n");
+  auto data = file.open();
+  const auto ids = data.column_ids();
+  data.save({ids.at(2), ids.at(0), ids.at(1)});
+  const auto projected = ",a,b\r\nwide,1,2\r\n,3\r\n";
+  CHECK(file.bytes() == projected);
+  CHECK(data.headers() == std::vector<std::string>{"", "a", "b"});
+  CHECK(data.column_ids() == std::vector<std::string>{ids.at(2), ids.at(0), ids.at(1)});
+  CHECK(data.generated_columns() == std::vector<bool>{false, false, false});
+  data.save();
+  CHECK(file.bytes() == projected);
+}
+
+TEST_CASE("view save: removing draft columns avoids widening previously short rows", "[view-dialect]") {
+  const std::string bytes = "a,b\n1\n";
+  CsvFixture file(bytes);
+  auto data = file.open(csv::CSVFormat().delimiter(',').header_row(0));
+  data.insert_column(1, "left", "default left");
+  data.insert_column(3, "right", "default right");
+  CHECK(data.edit_cell(0, "right", ""));
+  CHECK(data.read_rows(0, 1).at(0) == std::vector<std::string>{"1", "default left", "", ""});
+  data.delete_column("right");
+  data.delete_column("left");
+  data.save();
+  CHECK(file.bytes() == bytes);
+}
+
+TEST_CASE("view save: a byte-order mark in a first field remains data", "[view-dialect]") {
+  const std::string first_value = "\xEF\xBB\xBF" "literal";
+  CsvFixture file("ordinary,x\n" + first_value + ",y\n");
+  auto data = file.open(csv::CSVFormat().delimiter(',').no_header());
+  REQUIRE_FALSE(data.has_bom());
+  data.swap_rows(0, 1);
+  data.set_csv_options(";", "\"", false);
+  data.save();
+  CHECK(file.bytes() == "\"" + first_value + "\";y\nordinary;x\n");
+  CHECK_FALSE(data.has_bom());
+  CHECK(data.read_rows(0, 1).at(0).at(0) == first_value);
+}
+
 TEST_CASE("view: SQL and edit IDs distinguish duplicate and unnamed columns", "[view-dialect]") {
   CsvFixture file("@csvzall:1,duplicate,duplicate,\n1,2,3,4,5\n");
   csvzall::pipeline::RunOptions options;

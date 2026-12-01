@@ -22,12 +22,10 @@ export function createNativeAdapter({
     }
     return text ? JSON.parse(text) : {};
   }
-  function rememberSchema(result) {
+  async function schema() {
+    const result = await json('/api/schema');
     current = { ...result, rowCount: result.totalRows };
     return { ...current, columns: [...current.columns] };
-  }
-  async function schema() {
-    return rememberSchema(await json('/api/schema'));
   }
   const operations = {
     editCell: 'edit-cell', insertRow: 'insert-row', deleteRow: 'delete-row', swapRows: 'swap-rows',
@@ -45,7 +43,11 @@ export function createNativeAdapter({
     postJson: (path, body = {}) => json(path, body),
     async request(type, payload = {}) {
       if (type === 'init') return schema();
-      if (type === 'advanceIndex') return rememberSchema(await json('/api/index', {}));
+      if (type === 'advanceIndex') {
+        // An index response may arrive after a structural mutation's schema.
+        const result = await json('/api/index', {});
+        return { ...result, rowCount: result.totalRows };
+      }
       if (type === 'readRows') {
         const page = firstPage;
         firstPage = undefined;

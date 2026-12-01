@@ -84,7 +84,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   let columnLabels = [];
   let sqlColumns = [];
   let generatedColumns = [];
-  let columnsWaiting = false;
   let indexComplete = true;
   let indexTimer;
   let indexRequest;
@@ -232,7 +231,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   function applyRowSchema(schema) {
     const widened = schema.columns.length > activeColumns.length;
     applySchema(schema);
-    if (widened || columnsWaiting) setGridColumnDefs(activeColumns, true);
+    if (widened) setGridColumnDefs(activeColumns, true);
   }
 
   function applyColumns(schema) {
@@ -354,7 +353,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     onCellEditingStopped(event) {
       compactLayout?.onCellEditingStopped();
       hostGrid.onCellEditingStopped(event);
-      if (columnsWaiting) window.setTimeout(publishColumns, 0);
       scheduleExternal();
       scheduleAutoSave();
     },
@@ -393,7 +391,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   }, { capture: true });
 
   function setGridColumnDefs(columns, growing = false) {
-    columnsWaiting = false;
     const displayed = growing ? currentGridColumns(gridApi, columns) : [];
     const known = new Set(displayed);
     const definitions = new Map(columns.map((column, index) => [column, {
@@ -410,12 +407,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     gridApi.setGridOption('columnDefs', order.map(column => definitions.get(column)));
   }
 
-  function publishColumns() {
-    if (viewOpen && columnsWaiting && !gridApi.getEditingCells().length) {
-      setGridColumnDefs(activeColumns, true);
-    }
-  }
-
   function publishIndex(state) {
     const count = state.totalRows ?? state.rowCount;
     if (count < rowCount || (indexComplete && state.indexComplete === false)) return;
@@ -424,8 +415,8 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     indexComplete = state.indexComplete !== false;
     if (state.columns?.length > activeColumns.length) {
       applyColumns(state);
-      columnsWaiting = true;
-      publishColumns();
+      // Existing IDs and definitions preserve the focused cell and its editor.
+      setGridColumnDefs(activeColumns, true);
       updateRecordCount();
     } else if (changed) updateRecordCount();
     return changed;
@@ -436,9 +427,8 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     const revision = rowRevision;
     const pending = { generation };
     pending.promise = request('advanceIndex').then(state => {
-      if (generation === viewGeneration && revision === rowRevision && publishIndex(state)) {
-        gridApi.setRowCount(displayedRowCount(), indexComplete);
-      }
+      if (generation !== viewGeneration || revision !== rowRevision) return;
+      if (publishIndex(state)) gridApi.setRowCount(displayedRowCount(), indexComplete);
     }).finally(() => {
       if (indexRequest === pending) indexRequest = undefined;
     });
@@ -689,7 +679,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     columnLabels = [];
     sqlColumns = [];
     generatedColumns = [];
-    columnsWaiting = false;
     window.clearTimeout(indexTimer);
     setDirty(false);
     refreshActionState();
@@ -1361,7 +1350,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
             const changed = JSON.stringify([activeColumns, columnLabels, generatedColumns]) !==
               JSON.stringify([schema.columnIds ?? schema.columns, schema.columns, schema.generatedColumns ?? []]);
             applySchema(savedResult.schema);
-            if (changed || columnsWaiting) setGridColumnDefs(activeColumns);
+            if (changed) setGridColumnDefs(activeColumns);
           }
           setDirty(false);
           refreshRows();
@@ -1443,7 +1432,17 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   const removeBeforeUnload = installUnsavedChangesBeforeUnload({ get dirty() { return dirty; } });
   const shell = {
     backend, gridApi, gridElement, createGrid,
-    get schema() { return { file: activeName, columns: [...columnLabels], totalRows: rowCount, indexComplete, editable }; },
+    get schema() {
+      const sourceColumns = [...new Set(columnLabels.filter((name, index) => name && !generatedColumns[index]))];
+      const queryColumns = sqlColumns.map((name, index) => {
+        const generated = generatedColumns[index] === true;
+        const sourceName = columnLabels[index];
+        if (generated) return { name, label: `${name} (generated)`, disabled: true };
+        if (!sourceName) return { name, label: `${name} (blank header)`, disabled: true };
+        return { name, label: name, disabled: name !== sourceName };
+      });
+      return { file: activeName, columns: [...columnLabels], sourceColumns, queryColumns, totalRows: rowCount, indexComplete, editable };
+    },
     get dirty() { return dirty; },
     get saving() { return saving; },
     finishEditing: async () => { await finishEditing(); await csvMutations.settle(); },
@@ -1475,7 +1474,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       autoSave.dispose();
       window.clearTimeout(externalTimer);
       window.clearTimeout(indexTimer);
-      columnsWaiting = false;
       viewGeneration += 1;
       pendingRowFocus = null;
       for (const dispose of featureDisposers.reverse()) dispose();

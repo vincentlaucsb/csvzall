@@ -136,11 +136,11 @@ std::uint64_t JsonUintField(std::string_view body, std::string_view field) {
   throw std::runtime_error("expected JSON integer");
 }
 
-std::uint64_t JsonUintFieldOr(std::string_view body, std::string_view field, std::uint64_t fallback) {
+std::optional<std::uint64_t> JsonOptionalUintField(std::string_view body, std::string_view field) {
   try {
     return JsonUintField(body, field);
   } catch (const std::exception& ex) {
-    if (IsMissingFieldError(ex, field)) return fallback;
+    if (IsMissingFieldError(ex, field)) return std::nullopt;
     throw;
   }
 }

@@ -67,7 +67,6 @@ function mount(t, initialSchema, request, backendOverrides = {}) {
   });
   return { shell, created, columnStates, rowCounts, frames, document, window, get finishCount() { return finishCount; },
     setEditing(next) { editing = next; },
-    finishEdit() { editing = false; gridOptions.onCellEditingStopped({}); },
     edit(value) {
       const data = { [sourceRowId]: 0 };
       gridOptions.onCellEditRequest({ data, colDef: { field: column.getColId() }, column, node: { data }, newValue: value });
@@ -106,7 +105,7 @@ test('paging reuses the grid, column definitions and datasource and writes an un
   assert.equal(f.options('datasource').length, 1);
 });
 
-test('the opening page precedes continuation and generated columns wait for the active edit', async t => {
+test('the opening page precedes continuation without replacing the grid as columns widen', async t => {
   const initial = { file: 'ragged.csv', columns: ['name', 'Column 4', ''], columnIds: ['c0', 'c1', 'c2'],
     generatedColumns: [false, false, false], rowCount: 500, indexComplete: false };
   const complete = { ...initial, columns: [...initial.columns, 'Column 4'], columnIds: [...initial.columnIds, 'c3'],
@@ -139,12 +138,10 @@ test('the opening page precedes continuation and generated columns wait for the 
   assert.equal(later.rows[0].c2, 'blank');
   assert.equal(later.rows[0].c3, 'generated');
   assert.equal(later.lastRow, 851);
-  assert.equal(f.options('columnDefs').length, 1);
+  assert.equal(f.options('columnDefs').length, 2);
   assert.equal(f.finishCount, 0);
   assert.deepEqual(f.rowCounts, [[851, true]]);
   assert.equal(f.document.getElementById('record-count').textContent, '850 rows, 4 columns');
-  f.finishEdit();
-  await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(f.options('columnDefs').at(-1).map(({ colId, headerName }) => [colId, headerName]),
     [['c0', 'name'], ['c1', 'Column 4'], ['c2', '(Blank header)'], ['c3', 'Column 4 (generated)']]);
   assert.equal(f.options('datasource').length, 1);

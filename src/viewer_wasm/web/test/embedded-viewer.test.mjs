@@ -101,9 +101,10 @@ test('embedded build contains its worker and engine while the standalone release
         return new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(saved.buffer, saved.byteOffset, saved.byteLength));
       };
       const sortableCsv = 'id,score\nalpha,10\nbeta,2\ngamma,2\n';
-      await check('open', { name: 'sorting.csv', buffer: new TextEncoder().encode(sortableCsv).buffer });
+      const sortable = await check('open', { name: 'sorting.csv', buffer: new TextEncoder().encode(sortableCsv).buffer });
+      const score = sortable.columnIds[1];
       const readSorted = (offset, limit, sortDirection = 'asc') =>
-        check('readRows', { offset, limit, sortColumn: 'score', sortDirection });
+        check('readRows', { offset, limit, sortColumn: score, sortDirection });
       const firstPage = await readSorted(0, 2);
       const lastPage = await readSorted(2, 2);
       assert.deepEqual(Array.from(firstPage.rowIds), [1, 2]);
@@ -119,8 +120,8 @@ test('embedded build contains its worker and engine while the standalone release
       assert.deepEqual(Array.from((await readSorted(0, 4, 'desc')).rowIds), [0, 1, 2, 3]);
       const changes = JSON.parse(JSON.stringify((await readSorted(0, 4)).changes));
       assert.deepEqual(changes, [
-        { rowId: 1, inserted: false, columns: ['score'] },
-        { rowId: 3, inserted: true, columns: [] },
+        { rowId: 1, inserted: false, columns: ['score'], columnIds: [score] },
+        { rowId: 3, inserted: true, columns: [], columnIds: [] },
       ]);
       const rejectedSave = await check('prepareSave');
       assert.deepEqual(Array.from((await readSorted(0, 4)).rowIds), [1, 2, 0, 3]);
@@ -193,36 +194,32 @@ test('embedded build contains its worker and engine while the standalone release
         const contents = `name, role\nAlice, admin${delimiter}London\nBob${delimiter}Paris\nCarol${delimiter}Rome\nDan${delimiter}Berlin\n`;
         const opened = await check('open', { name: 'later-fields.csv', buffer: new TextEncoder().encode(contents).buffer });
         assert.equal(opened.csvOptions.delimiter, delimiter);
-        assert.equal(opened.csvOptions.hasHeaders, false);
-        assert.match(opened.csvOptions.headersDisabledReason, /2 versus 1/);
-        const expected = [['name, role', ''], ['Alice, admin', 'London'], ['Bob', 'Paris'], ['Carol', 'Rome'], ['Dan', 'Berlin']];
+        assert.equal(opened.csvOptions.hasHeaders, true);
+        assert.deepEqual(Array.from(opened.columns), ['name, role', 'Column 2']);
+        assert.deepEqual(Array.from(opened.generatedColumns), [false, true]);
+        const expected = [['Alice, admin', 'London'], ['Bob', 'Paris'], ['Carol', 'Rome'], ['Dan', 'Berlin']];
         assert.equal(JSON.stringify((await check('readRows', { offset: 0, limit: 100 })).rows), JSON.stringify(expected));
-        assert.equal(await savedText(), contents.replace('name, role\n', `name, role${delimiter}\n`));
+        assert.equal(await savedText(), contents);
         assert.equal(JSON.stringify((await check('readRows', { offset: 0, limit: 100 })).rows), JSON.stringify(expected));
       }
       const sparse = await check('open', { name: 'sparse.tsv', buffer: new TextEncoder().encode('cargo\tdestination\nGlitter\tMoon\nThunder\tCloud\tEXTRA\nSpoon\n').buffer });
       assert.equal(sparse.csvOptions.delimiter, '\t');
-      assert.equal(sparse.csvOptions.hasHeaders, false);
-      assert.equal(sparse.rowCount, 4);
-      const ragged = await check('open', { name: 'ragged.tsv', buffer: new TextEncoder().encode('a\tb\n1\t2\n3\t4\tEXTRA\n5\t6\n').buffer });
-      assert.equal(ragged.csvOptions.hasHeaders, false);
-      assert.match(ragged.csvOptions.headersDisabledReason, /3 versus 2/);
-      assert.equal(ragged.columns.join(','), 'A,B,C');
-      assert.equal(ragged.rowCount, 4);
-      const expected = [['a', 'b', ''], ['1', '2', ''], ['3', '4', 'EXTRA'], ['5', '6', '']];
+      assert.equal(sparse.csvOptions.hasHeaders, true);
+      assert.equal(sparse.rowCount, 3);
+      const ragged = await check('open', { name: 'ragged.tsv', buffer: new TextEncoder().encode('Column 3\tb\n1\t2\n3\t4\tEXTRA\n5\t6\n').buffer });
+      assert.equal(ragged.csvOptions.hasHeaders, true);
+      assert.deepEqual(Array.from(ragged.columns), ['Column 3', 'b', 'Column 3']);
+      assert.deepEqual(Array.from(ragged.generatedColumns), [false, false, true]);
+      assert.notEqual(ragged.columnIds[0], ragged.columnIds[2]);
+      assert.equal(ragged.rowCount, 3);
+      const expected = [['1', '2', ''], ['3', '4', 'EXTRA'], ['5', '6', '']];
       assert.equal(JSON.stringify((await check('readRows', { offset: 0, limit: 100 })).rows), JSON.stringify(expected));
       for (let i = 0; i < expected.length; ++i) {
         assert.equal(JSON.stringify((await check('readRows', { offset: i, limit: 1 })).rows[0]), JSON.stringify(expected[i]));
       }
-      const unsafeHeaders = await request('csvOptions', { delimiter: '\t', quote: '"', hasHeaders: true });
-      assert.equal(unsafeHeaders.ok, false);
-      assert.match(unsafeHeaders.error, /Headers are disabled/);
-      await check('editCell', { rowIndex: 0, column: 'C', value: 'c' });
-      assert.equal(await savedText(), 'a\tb\tc\n1\t2\t\n3\t4\tEXTRA\n5\t6\t\n');
-      const corrected = await check('csvOptions', { delimiter: '\t', quote: '"', hasHeaders: true });
-      assert.equal(corrected.csvOptions.hasHeaders, true);
-      assert.equal(corrected.csvOptions.headersDisabledReason, undefined);
-      assert.equal(corrected.rowCount, 3);
+      await check('editCell', { rowIndex: 0, column: ragged.columnIds[2], value: 'c' });
+      assert.equal(await savedText(), 'Column 3\tb\n1\t2\tc\n3\t4\tEXTRA\n5\t6\n');
+      assert.deepEqual(Array.from((await check('readRows', { offset: 0, limit: 1 })).rows[0]), ['1', '2', 'c']);
     } else {
       assert.equal(outputs.filter(file => file.fileName.endsWith('.wasm')).length, 1);
       assert.equal(outputs.filter(file => /csv-worker.*\.js$/.test(file.fileName)).length, 1);

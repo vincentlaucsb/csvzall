@@ -168,7 +168,8 @@ std::vector<std::string> SyntheticHeaders(const std::size_t count) {
 // csv-parser's DelimWriter fixes delimiter and quote at compile time. Viewer
 // conversion needs runtime characters, while still escaping fields losslessly.
 void WriteRow(std::ostream& output, const std::vector<std::string>& values,
-              const csv::CSVFormat& format, const std::string& newline) {
+              const csv::CSVFormat& format, const std::string& newline,
+              bool at_file_start) {
   const auto delimiter = format.get_delim();
   const auto quote = format.get_quote_char();
   for (std::size_t i = 0; i < values.size(); ++i) {
@@ -177,7 +178,8 @@ void WriteRow(std::ostream& output, const std::vector<std::string>& values,
     const bool needs_quote = value.find(delimiter) != std::string::npos ||
         value.find_first_of("\r\n") != std::string::npos ||
         (format.is_quoting_enabled() && value.find(quote) != std::string::npos) ||
-        (values.size() == 1 && value.empty());
+        (values.size() == 1 && value.empty()) ||
+        (at_file_start && i == 0 && value.starts_with("\xEF\xBB\xBF"));
     if (needs_quote && !format.is_quoting_enabled()) {
       throw std::runtime_error("This value requires quoting; choose a quoting character in Options.");
     }
@@ -462,15 +464,20 @@ std::vector<std::string> CsvIndexedFile::project_row(
     const std::vector<std::string>& row, const std::vector<CsvColumnDescriptor>& columns,
     bool keep_missing, std::uint64_t row_id, bool original_values) const {
   const bool has_defaults = std::ranges::any_of(columns, &CsvColumnDescriptor::added);
-  const bool inserted = has_defaults && editor_->is_inserted(row_id);
-  const auto changes = has_defaults && !inserted && !original_values
+  const bool track_fields = has_defaults || !keep_missing;
+  const bool inserted = track_fields && editor_->is_inserted(row_id);
+  const auto changes = track_fields && !inserted && !original_values
       ? editor_->changed_columns(row_id) : std::vector<std::size_t>{};
+  const auto original_width = !keep_missing && !changes.empty()
+      ? editor_->read_original_row(row_id).size() : row.size();
   std::vector<std::string> values;
   values.reserve(columns.size());
   std::size_t width = 0;
   for (const auto& column : columns) {
-    if (column.physical_index < row.size() &&
-        (!column.added || inserted || std::ranges::contains(changes, column.physical_index))) {
+    const auto physical = column.physical_index;
+    const bool changed = std::ranges::contains(changes, physical);
+    if (physical < row.size() && (physical < original_width || changed) &&
+        (!column.added || inserted || changed)) {
       values.push_back(row[column.physical_index]);
       width = values.size();
     } else {
@@ -908,12 +915,14 @@ void CsvIndexedFile::write_save_file(const std::filesystem::path& path,
     std::ofstream output(path, std::ios::binary);
     if (!output) throw std::runtime_error("unable to open temporary save file: " + destination);
     if (has_bom_) output << "\xEF\xBB\xBF";
-    if (has_headers_) WriteRow(output, header, output_format_, newline_);
+    if (has_headers_) WriteRow(output, header, output_format_, newline_, !has_bom_);
     constexpr std::uint64_t batch_size = 500;
     for (std::uint64_t offset = 0; offset < row_count(); offset += batch_size) {
       const auto rows = editor_->read_rows(offset, std::min(batch_size, row_count() - offset));
       for (std::size_t i = 0; i < rows.size(); ++i) {
-        WriteRow(output, project_row(rows[i], save_columns, false, offset + i), output_format_, newline_);
+        const auto row_id = offset + i;
+        WriteRow(output, project_row(rows[i], save_columns, false, row_id), output_format_, newline_,
+                 !has_bom_ && !has_headers_ && row_id == 0);
       }
     }
     output.close();

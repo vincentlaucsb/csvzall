@@ -16,7 +16,6 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -42,7 +41,7 @@ using view_internal::JsonStringArrayFieldOr;
 using view_internal::JsonStringField;
 using view_internal::JsonStringFieldOr;
 using view_internal::JsonUintField;
-using view_internal::JsonUintFieldOr;
+using view_internal::JsonOptionalUintField;
 using view_internal::RenderRunOnSaveChartsForCurrentCsv;
 using view_internal::ResolveDevViewerAssetDir;
 using view_internal::SaveResultJson;
@@ -486,10 +485,11 @@ void ViewServer::RegisterCsvRoutes() {
                        }
                        try {
                          const auto values = JsonStringArrayField(request.body, "values");
-                         constexpr auto append = std::numeric_limits<std::uint64_t>::max();
-                         const auto row = JsonUintFieldOr(request.body, "row", append);
-                         if (row == append) impl_->data->append_row(values);
-                         else impl_->data->insert_row(row, values);
+                         if (const auto row = JsonOptionalUintField(request.body, "row")) {
+                           impl_->data->insert_row(*row, values);
+                         } else {
+                           impl_->data->append_row(values);
+                         }
                          response.set_content("{\"ok\":true,\"totalRows\":" +
                                               std::to_string(impl_->data->row_count()) + "}",
                                               "application/json; charset=utf-8");

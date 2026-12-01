@@ -1450,7 +1450,7 @@ TEST_CASE("view edit: save applies column order with pending edits atomically") 
   REQUIRE(schema->status == 200);
   REQUIRE(
       schema->body ==
-      R"({"file":"csvzall_view_edit_reorder_column.csv","columns":["value","name","note"],"columnIds":["@csvzall:1","@csvzall:0","@csvzall:2"],"generatedColumns":[false,false,false],"indexComplete":true,"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
+      R"({"file":"csvzall_view_edit_reorder_column.csv","columns":["value","name","note"],"columnIds":["@csvzall:2","@csvzall:0","@csvzall:1"],"generatedColumns":[false,false,false],"indexComplete":true,"readOnly":false,"editable":true,"mode":"paged","totalRows":2,"sqlTableName":"data","csvOptions":{"delimiter":",","quote":"\"","hasHeaders":true,"bom":false}})");
 
   const auto rows = client.Get("/api/rows?offset=0&limit=2", headers);
   REQUIRE(rows);
