@@ -56,7 +56,7 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     await frame.locator('#more-actions').tap();
     await rootMenu.getByRole('menuitem', { name: 'Insert', exact: true }).tap();
     await frame.locator('[data-popright-submenu]').waitFor();
-    await frame.locator('[data-popright-submenu]').getByRole('menuitem', { name: 'Row After', exact: true }).tap();
+    await frame.locator('[data-popright-submenu]').getByRole('menuitem', { name: 'Row after', exact: true }).tap();
     await frame.locator('#record-count').filter({ hasText: '40 rows' }).waitFor();
     await page.setViewportSize({ width: 320, height: 740 });
     await frame.locator('#more-actions').click();
@@ -96,9 +96,11 @@ const csv = 'name,count\n' + Array.from({ length: 40 }, (_, index) => `Row ${ind
     await frame.locator('#csv-options[hidden]').waitFor({ state: 'attached' });
     await frame.locator('#csv-options').evaluate(button => button.click());
     assert.equal(await frame.locator('#csv-options-dialog').evaluate(dialog => dialog.open), false);
+    await page.setViewportSize({ width: 200, height: 844 });
     await frame.locator('#more-actions').click();
     assert.equal(await rootMenu.getByRole('menuitem', { name: 'Options', exact: true }).count(), 0);
     await frame.locator('#record-count').click();
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: path.join(output, 'compact-hosted-viewer.png') });
     await page.goto(base + (options['viewer-path'] || '/index.html'));
     await page.locator('#file-input:not(:disabled)').waitFor();
