@@ -95,6 +95,20 @@ test('embedded build contains its worker and engine while the standalone release
         assert.equal(reply.ok, true, reply.error);
         return reply.result;
       };
+      const embeddedNul = 'préfixe\0🌿끝';
+      const leadingBom = '\ufeffA value with a literal leading BOM';
+      await check('open', { name: 'unicode.csv', buffer: new TextEncoder().encode(
+        `id,note\na,${embeddedNul}\nb,${leadingBom}\n`).buffer });
+      const unicode = await check('readRows', { offset: 0, limit: 2 });
+      assert.ok(Array.isArray(unicode.rows));
+      assert.ok(Array.isArray(unicode.rows[0]));
+      assert.equal(unicode.rows[0][1], embeddedNul);
+      assert.equal(unicode.rows[1][1], leadingBom);
+      const unicodeSorted = await check('readRows', { offset: 0, limit: 2,
+        sortColumn: unicode.columnIds[0], sortDirection: 'desc' });
+      assert.deepEqual(Array.from(unicodeSorted.rowIds), [1, 0]);
+      assert.equal(unicodeSorted.rows[0][1], leadingBom);
+      assert.equal(unicodeSorted.rows[1][1], embeddedNul);
       const savedText = async () => {
         const saved = await check('prepareSave');
         await check('finishSave', { saveId: saved.saveId, commit: true });

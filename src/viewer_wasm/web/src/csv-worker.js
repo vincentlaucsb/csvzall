@@ -16,30 +16,6 @@ function discardPreparedSave() {
   }
 }
 
-function vectorToArray(vector) {
-  const values = [];
-  try {
-    for (let i = 0; i < vector.size(); i += 1) {
-      values.push(vector.get(i));
-    }
-  } finally {
-    vector.delete?.();
-  }
-  return values;
-}
-
-function rowsVectorToArrays(rowsVector) {
-  const rows = [];
-  try {
-    for (let i = 0; i < rowsVector.size(); i += 1) {
-      rows.push(vectorToArray(rowsVector.get(i)));
-    }
-  } finally {
-    rowsVector.delete?.();
-  }
-  return rows;
-}
-
 function arrayToVector(values) {
   const vector = new moduleInstance.StringList();
   for (const value of values ?? []) {
@@ -72,7 +48,7 @@ function toIndex(value, fallback = 0) {
 function indexState() {
   ensureView();
   return {
-    columns: vectorToArray(view.headers()),
+    columns: view.headers(),
     columnIds: view.columnIds(),
     generatedColumns: view.generatedColumns(),
     rowCount: view.rowCount(),
@@ -152,10 +128,9 @@ const handlers = {
         throw new Error('Invalid row sort.');
       }
       const page = view.readSortedRows(start, count, sortColumn, sortDirection === 'desc');
-      return { ...indexState(), offset: start, rowIds: vectorToArray(page.rowIds),
-        rows: rowsVectorToArrays(page.rows), changes: page.changes, totalRows: view.rowCount() };
+      return { ...indexState(), offset: start, ...page, totalRows: view.rowCount() };
     }
-    const rows = rowsVectorToArrays(view.readRows(start, count));
+    const rows = view.readRows(start, count);
     return {
       ...indexState(),
       offset: start,
@@ -196,7 +171,7 @@ const handlers = {
 
   insertColumn({ column, name, value }) {
     ensureView();
-    view.insertColumn(toIndex(column, vectorToArray(view.headers()).length), name ?? '', value ?? '');
+    view.insertColumn(toIndex(column, view.headers().length), name ?? '', value ?? '');
     return schema();
   },
 

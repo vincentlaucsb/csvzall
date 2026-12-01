@@ -103,6 +103,16 @@ TEST_CASE("view dialect: conversion preserves values and subsequent saves use se
   CHECK(data.has_headers());
 }
 
+TEST_CASE("view save: projection retains multiple escaped fields from one row", "[view-dialect]") {
+  CsvFixture file("id,first,second\nrow,\"one \"\"quoted\"\"\",\"two \"\"quoted\"\"\"\n");
+  auto data = file.open();
+  data.set_csv_options(";", "\"", true);
+  const auto ids = data.column_ids();
+  data.save({ids.at(2), ids.at(0), ids.at(1)});
+  CHECK(file.bytes() == "second;id;first\n\"two \"\"quoted\"\"\";row;\"one \"\"quoted\"\"\"\n");
+  CHECK(data.read_rows(0, 1) == std::vector<std::vector<std::string>>{{"two \"quoted\"", "row", "one \"quoted\""}});
+}
+
 TEST_CASE("view dialect: single rows, empty cells and empty sources", "[view-dialect]") {
   for (const bool bom : {false, true}) {
     const auto prefix = bom ? std::string("\xEF\xBB\xBF") : std::string();
@@ -416,6 +426,31 @@ TEST_CASE("view save: a byte-order mark in a first field remains data", "[view-d
   CHECK(file.bytes() == "\"" + first_value + "\";y\nordinary;x\n");
   CHECK_FALSE(data.has_bom());
   CHECK(data.read_rows(0, 1).at(0).at(0) == first_value);
+}
+
+TEST_CASE("view row visitors preserve order and position across pages", "[view-dialect]") {
+  std::string bytes = "id,score\n";
+  for (int i = 0; i < 503; ++i) bytes += "record," + std::to_string(i) + "\n";
+  CsvFixture file(bytes);
+  auto data = file.open();
+  const auto score = data.column_ids().at(1);
+  data.finish_index();
+  data.edit_cell(502, score, "-80");
+  data.append_row({"new", "1000"});
+
+  std::vector<std::pair<std::uint64_t, std::string>> seen;
+  const auto collect = [&](auto row_id, std::span<const std::string_view> cells) {
+    seen.emplace_back(row_id, cells[1]);
+  };
+  CHECK(data.visit_rows(0, 999, collect) == 504);
+  CHECK(seen.front() == std::pair<std::uint64_t, std::string>{0, "0"});
+  CHECK(seen.at(502) == std::pair<std::uint64_t, std::string>{502, "-80"});
+
+  seen.clear();
+  CHECK(data.visit_sorted_rows(0, 999, score, true, collect) == 504);
+  CHECK(seen.front() == std::pair<std::uint64_t, std::string>{502, "-80"});
+  CHECK(seen.at(502) == std::pair<std::uint64_t, std::string>{0, "0"});
+  CHECK(seen.back() == std::pair<std::uint64_t, std::string>{503, "1000"});
 }
 
 TEST_CASE("view: SQL and edit IDs distinguish duplicate and unnamed columns", "[view-dialect]") {

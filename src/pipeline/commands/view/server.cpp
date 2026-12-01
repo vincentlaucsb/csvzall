@@ -395,14 +395,8 @@ void ViewServer::RegisterCsvRoutes() {
                                                "text/plain; charset=utf-8");
                           return;
                         }
-                        std::string page_json;
-                        if (direction.empty()) {
-                          page_json = BuildRowsJson(*impl_->data, offset, limit, impl_->data->read_rows(offset, limit));
-                        } else {
-                          const auto page = impl_->data->read_sorted_rows(offset, limit, column, direction == "desc");
-                          page_json = BuildRowsJson(*impl_->data, offset, limit, page.rows, &page.row_ids);
-                        }
-                        response.set_content(std::move(page_json), "application/json; charset=utf-8");
+                        response.set_content(BuildRowsJson(*impl_->data, offset, limit, column, direction),
+                                             "application/json; charset=utf-8");
                       } catch (const std::exception& ex) {
                         if (impl_->logger.error) {
                           impl_->logger.error(std::string("view: ") + ex.what());

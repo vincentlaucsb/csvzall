@@ -12,11 +12,8 @@
 namespace csvzall::pipeline::commands::view_internal {
 
 std::string BuildSchemaJson(const CsvViewData& data, bool editable);
-std::string BuildRowsJson(const CsvViewData& data,
-                          std::uint64_t offset,
-                          std::uint64_t limit,
-                          const std::vector<std::vector<std::string>>& rows,
-                          const std::vector<std::uint64_t>* row_ids = nullptr);
+std::string BuildRowsJson(CsvViewData& data, std::uint64_t offset, std::uint64_t limit,
+                          const std::string& sort_column, std::string_view sort_direction);
 std::string BuildHealthJson();
 std::string BuildStartupJson(const std::string& url);
 std::string SaveResultJson(std::size_t charts_generated, std::string_view chart_error = {});

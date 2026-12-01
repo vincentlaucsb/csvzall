@@ -19,6 +19,8 @@
 #include "../vendor/httplib/httplib.h"
 
 #include "../src/pipeline/commands/view.hpp"
+#include "../src/pipeline/commands/view/json.hpp"
+#include "../src/pipeline/commands/view/sql.hpp"
 #include "common_test_utils.hpp"
 
 using namespace csvzall;
@@ -1171,6 +1173,21 @@ TEST_CASE("view edit: cell edits persist through save") {
   server.Stop();
 
   REQUIRE(ReadAllRows(path) == std::vector<std::vector<std::string>>{{"alice", "10"}, {"bob", "25"}});
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("view row serialization preserves embedded NULs and empty text") {
+  const auto path = WriteTempCsv("name,detail\nsample,\n", "csvzall_view_text_lengths.csv");
+  pipeline::RunOptions options;
+  pipeline::RunStats stats;
+  auto data = pipeline::commands::CsvViewData::Open(path.string(), options, tests::MakeNullLogger(), stats);
+  data.edit_cell(0, "name", std::string("a\0b", 3));
+
+  namespace view = pipeline::commands::view_internal;
+  const auto page = view::BuildRowsJson(data, 0, 1, {}, {});
+  CHECK(page.find(R"("rows":[["a\u0000b",""]])") != std::string::npos);
+  const auto sql = view::BuildSqlQueryResultJson(data, "SELECT hex(name), typeof(detail), length(detail) FROM data");
+  CHECK(sql.find(R"("rows":[["610062","text","0"]])") != std::string::npos);
   std::filesystem::remove(path);
 }
 

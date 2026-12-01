@@ -181,6 +181,17 @@ std::vector<std::vector<std::string>> CsvViewData::read_rows(
   return data_.read_sorted_rows(offset, limit, column, descending);
 }
 
+void CsvViewData::visit_rows(std::uint64_t offset, std::uint64_t limit,
+                             const ::csvzall::viewer::CsvRowVisitor& visit) const {
+  data_.visit_rows(offset, limit, visit);
+}
+
+void CsvViewData::visit_sorted_rows(std::uint64_t offset, std::uint64_t limit,
+                                    const std::string& column, bool descending,
+                                    const ::csvzall::viewer::CsvRowVisitor& visit) {
+  data_.visit_sorted_rows(offset, limit, column, descending, visit);
+}
+
 ::csvzall::viewer::CsvRowChanges CsvViewData::row_changes(std::uint64_t row) const {
   return data_.row_changes(row);
 }

@@ -70,18 +70,23 @@ std::string BuildSchemaJson(const CsvViewData& data, bool editable) {
   return json.dump();
 }
 
-std::string BuildRowsJson(const CsvViewData& data,
-                          std::uint64_t offset,
-                          std::uint64_t limit,
-                          const std::vector<std::vector<std::string>>& rows,
-                          const std::vector<std::uint64_t>* row_ids) {
+std::string BuildRowsJson(CsvViewData& data, std::uint64_t offset, std::uint64_t limit,
+                          const std::string& sort_column, std::string_view sort_direction) {
   Json row_values = Json::array();
-  for (const auto& row : rows) {
-    Json cells = Json::array();
-    for (std::size_t col_index = 0; col_index < data.headers().size(); ++col_index) {
-      cells.push_back(col_index < row.size() ? row[col_index] : "");
+  Json row_ids = Json::array();
+  Json changes = Json::array();
+  const auto append = [&](std::uint64_t row_id, std::span<const std::string_view> cells) {
+    row_values.emplace_back(cells);
+    if (!sort_direction.empty()) row_ids.push_back(row_id);
+    const auto row = data.row_changes(row_id);
+    if (row.inserted || !row.columns.empty()) {
+      changes.push_back({{"rowId", row_id}, {"inserted", row.inserted}, {"columns", row.columns}, {"columnIds", row.column_ids}});
     }
-    row_values.push_back(std::move(cells));
+  };
+  if (sort_direction.empty()) {
+    data.visit_rows(offset, limit, append);
+  } else {
+    data.visit_sorted_rows(offset, limit, sort_column, sort_direction == "desc", append);
   }
 
   Json json;
@@ -95,15 +100,7 @@ std::string BuildRowsJson(const CsvViewData& data,
   json["limit"] = limit;
   json["totalRows"] = data.row_count();
   json["rows"] = std::move(row_values);
-  if (row_ids) json["rowIds"] = *row_ids;
-  Json changes = Json::array();
-  for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto row_id = row_ids ? (*row_ids)[i] : offset + i;
-    const auto row = data.row_changes(row_id);
-    if (row.inserted || !row.columns.empty()) {
-      changes.push_back({{"rowId", row_id}, {"inserted", row.inserted}, {"columns", row.columns}, {"columnIds", row.column_ids}});
-    }
-  }
+  if (!sort_direction.empty()) json["rowIds"] = std::move(row_ids);
   if (!changes.empty()) json["changes"] = std::move(changes);
   return json.dump();
 }

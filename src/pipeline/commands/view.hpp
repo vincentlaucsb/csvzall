@@ -82,6 +82,11 @@ class CsvViewData {
       std::uint64_t limit) const;
   [[nodiscard]] ::csvzall::viewer::CsvSortedPage read_sorted_rows(
       std::uint64_t offset, std::uint64_t limit, const std::string& column, bool descending);
+  void visit_rows(std::uint64_t offset, std::uint64_t limit,
+                  const ::csvzall::viewer::CsvRowVisitor& visit) const;
+  void visit_sorted_rows(std::uint64_t offset, std::uint64_t limit,
+                         const std::string& column, bool descending,
+                         const ::csvzall::viewer::CsvRowVisitor& visit);
 
   [[nodiscard]] ::csvzall::viewer::CsvRowChanges row_changes(std::uint64_t row) const;
   bool edit_cell(std::uint64_t row, const std::string& column, const std::string& value);

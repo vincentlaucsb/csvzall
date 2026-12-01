@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -32,6 +33,11 @@ struct CsvRowChanges {
   std::vector<std::string> columns;
   std::vector<std::string> column_ids;
 };
+
+// The cells and their field views are valid during the callback.
+// Visitors may inspect the current viewer but must not mutate it.
+using CsvRowVisitor = std::function<void(std::uint64_t row_id,
+                                         std::span<const std::string_view> cells)>;
 
 struct CsvSortedPage {
   // Logical row positions used by edit operations, independent of page order.
@@ -65,10 +71,14 @@ class CsvIndexedFile {
   void set_csv_options(const std::string& delimiter, const std::string& quote, bool has_headers);
   void read_csv_options(const std::string& delimiter, const std::string& quote, bool has_headers);
 
+  std::uint64_t visit_rows(std::uint64_t offset, std::uint64_t limit,
+                           const CsvRowVisitor& visit) const;
+  std::uint64_t visit_sorted_rows(std::uint64_t offset, std::uint64_t limit,
+                                  const std::string& column, bool descending,
+                                  const CsvRowVisitor& visit);
   [[nodiscard]] std::vector<std::vector<std::string>> read_rows(
       std::uint64_t offset,
-      std::uint64_t limit,
-      bool original_values = false) const;
+      std::uint64_t limit) const;
   [[nodiscard]] CsvSortedPage read_sorted_rows(std::uint64_t offset, std::uint64_t limit,
                                               const std::string& column, bool descending);
 
@@ -100,9 +110,11 @@ class CsvIndexedFile {
 
   [[nodiscard]] SortIndex build_sort_index(const std::string& column, bool descending) const;
   void mark_modified();
-  [[nodiscard]] std::vector<std::string> project_row(
-      const std::vector<std::string>& row, const std::vector<CsvColumnDescriptor>& columns,
-      bool keep_missing, std::uint64_t row_id, bool original_values = false) const;
+  void project_row(const csv::CSVRow& row, const std::vector<CsvColumnDescriptor>& columns,
+                   bool keep_missing, std::uint64_t row_id,
+                   std::vector<std::string_view>& values) const;
+  void visit_page(const std::vector<csv::CSVRow>& rows, std::uint64_t offset,
+                  std::span<const std::uint64_t> row_ids, const CsvRowVisitor& visit) const;
   [[nodiscard]] std::size_t column_index(const std::string& column) const;
   void refresh_headers();
   [[nodiscard]] std::vector<std::string> physical_row(const std::vector<std::string>& values) const;
@@ -118,6 +130,7 @@ class CsvIndexedFile {
   std::string file_name_;
   std::vector<std::string> headers_;
   std::vector<CsvColumnDescriptor> columns_;
+  std::vector<std::size_t> logical_position_by_physical_;
   std::vector<std::string> column_ids_;
   std::vector<bool> generated_columns_;
   std::optional<csv::IndexedCSV> editor_;
@@ -175,6 +188,11 @@ class CsvViewData {
   void set_csv_options(const std::string& delimiter, const std::string& quote, bool has_headers);
   void read_csv_options(const std::string& delimiter, const std::string& quote, bool has_headers);
 
+  std::uint64_t visit_rows(std::uint64_t offset, std::uint64_t limit,
+                           const CsvRowVisitor& visit) const;
+  std::uint64_t visit_sorted_rows(std::uint64_t offset, std::uint64_t limit,
+                                  const std::string& column, bool descending,
+                                  const CsvRowVisitor& visit);
   [[nodiscard]] std::vector<std::vector<std::string>> read_rows(
       std::uint64_t offset,
       std::uint64_t limit) const;
