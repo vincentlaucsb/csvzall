@@ -1,0 +1,44 @@
+{
+  "target": "mobile",
+  "rows": 500000,
+  "bytes": 21166704,
+  "input": "eb84c6768d8b83eded6faad57ed313b442d7c860134e2fddb8273565cd75ba77",
+  "expected": {
+    "sparse": "a4f10b6db15fb3b33cbc3250c863dba995bc9339e54f35590d8f90349dca811f",
+    "structural": "99110f7e4e1044cecb4f75cfa0949de462931125c3ec507b0010f34b934c26c9"
+  },
+  "binaries": {
+    "before": "a9624332cbdcb140d873ddee789986b79ad5c7bdd67cc6e4f074ea34404a8fcc",
+    "after": "f31b8dc21ccf5a5814e9b8059c0acbf94d2c933848fd5dd200f1983943566a98"
+  },
+  "chromium": "158.0.8127.18",
+  "node": "v25.9.0",
+  "os": [
+    "win32",
+    "10.0.26300"
+  ],
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "viewport": {
+    "width": 412,
+    "height": 839
+  },
+  "memoryOnly": true,
+  "warmupPairs": 1,
+  "pairs": 1,
+  "results": [
+    {
+      "pair": 0,
+      "variant": "before",
+      "indexedMiB": 69.6875,
+      "savedMiB": 69.6875,
+      "structuralMiB": 69.6875
+    },
+    {
+      "pair": 0,
+      "variant": "after",
+      "indexedMiB": 27.9375,
+      "savedMiB": 27.9375,
+      "structuralMiB": 33.5625
+    }
+  ]
+}

@@ -150,10 +150,15 @@ async function measure(variant, path, input, expected) {
     const cell = frame.getByRole('gridcell', { name: 'r-0', exact: true });
     const edit = performance.now();
     await cell.dblclick();
+    sample.doubleClickMs = performance.now() - edit;
     await frame.locator('.ag-cell-inline-editing input').fill('changed-first');
+    const commit = performance.now();
+    sample.fillMs = commit - edit - sample.doubleClickMs;
     await page.keyboard.press('Enter');
     await frame.locator('.csvzall-edited-cell').filter({ hasText: 'changed-first' }).waitFor();
-    sample.editMs = performance.now() - edit;
+    const acknowledged = performance.now();
+    sample.commitMs = acknowledged - commit;
+    sample.editMs = acknowledged - edit;
     async function saveAndVerify(hash) {
       const start = performance.now();
       await frame.evaluate(() => document.querySelector('#save').click());
