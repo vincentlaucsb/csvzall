@@ -215,17 +215,13 @@ csv::CSVFormat WithDialect(csv::CSVFormat format, const std::string& delimiter, 
 // Ragged samples can make the generic consistency heuristic pick an absent
 // delimiter and collapse a delimited file into one column. Only reconsider a
 // one-field result when the first record and another record provide evidence.
-csv::CSVFormat InferViewerDelimiter(const std::string& path, csv::CSVFormat format) {
+csv::CSVFormat InferViewerDelimiter(const std::string& sample, csv::CSVFormat format) {
   const auto candidates = format.get_possible_delims();
   if (candidates.size() <= 1) return format;
-  std::ifstream input(path, std::ios::binary);
-  std::string sample(256 * 1024, '\0');
-  input.read(sample.data(), static_cast<std::streamsize>(sample.size()));
-  sample.resize(static_cast<std::size_t>(input.gcount()));
   try {
     std::stringstream guessed_stream(sample);
     auto probe_format = format;
-    probe_format.no_header();
+    probe_format.no_header().threading(false);
     csv::CSVReader guessed(guessed_stream, probe_format);
     bool has_records = false;
     for (const auto& row : guessed) {
@@ -254,20 +250,28 @@ csv::CSVFormat InferViewerDelimiter(const std::string& path, csv::CSVFormat form
   return format;
 }
 
-csv::CSVFormat InferViewerQuote(const std::string& path, csv::CSVFormat format) {
-  if (!format.is_quoting_enabled() || format.get_quote_char() != '"') return format;
-  // csv-parser accepts configurable quote characters. Resolve the common single
-  // quote dialect from complete quoted fields in a bounded sample, retaining
-  // double quotes when there is no evidence or the sample is ambiguous.
+csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format) {
+  const bool infer_quote = format.is_quoting_enabled() && format.get_quote_char() == '"';
+  if (!infer_quote && !format.guess_delim()) return format;
   std::ifstream input(path, std::ios::binary);
   std::string sample(256 * 1024, '\0');
   input.read(sample.data(), static_cast<std::streamsize>(sample.size()));
   sample.resize(static_cast<std::size_t>(input.gcount()));
+  format = InferViewerDelimiter(sample, std::move(format));
+
+  // Single quoting requires positive evidence. Avoid opening a second
+  // parser for ordinary CSVs and reuse the same bounded sample otherwise.
+  if (!infer_quote || !sample.contains('\'')) return format;
   char delimiter;
   try {
-    std::stringstream stream(sample);
-    csv::CSVReader probe(stream, format);
-    delimiter = probe.get_format().get_delim();
+    if (format.guess_delim()) {
+      std::stringstream stream(sample);
+      auto probe_format = format;
+      csv::CSVReader probe(stream, probe_format.threading(false));
+      delimiter = probe.get_format().get_delim();
+    } else {
+      delimiter = format.get_delim();
+    }
   } catch (const std::exception&) {
     return format;
   }
@@ -325,7 +329,7 @@ CsvIndexedFile CsvIndexedFile::Open(
   indexed.file_name_ = std::filesystem::path(input_path).filename().string();
 
   RequireNonEmptyCsvFile(GetFileSize(input_path));
-  indexed.format_ = InferViewerQuote(input_path, InferViewerDelimiter(input_path, std::move(format)));
+  indexed.format_ = InferViewerFormat(input_path, std::move(format));
   indexed.reload();
 
   if (verbose) {
@@ -348,7 +352,7 @@ const std::vector<std::string>& CsvIndexedFile::headers() const {
 }
 
 std::uint64_t CsvIndexedFile::row_count() const {
-  return editor_->row_count();
+  return editor_->available_rows();
 }
 
 bool CsvIndexedFile::index_complete() const {
@@ -397,17 +401,15 @@ std::string CsvIndexedFile::next_column_id() {
 }
 
 void CsvIndexedFile::add_discovered_columns() {
-  const auto width = editor_->column_count();
-  if (width <= discovered_width_) return;
-  const auto labels = SyntheticHeaders(width);
-  for (auto i = discovered_width_; i < width; ++i) {
+  const auto width = editor_->n_cols();
+  if (width <= columns_.size()) return;
+  const auto labels = has_headers_ ? std::vector<std::string>{} : SyntheticHeaders(width);
+  for (auto i = columns_.size(); i < width; ++i) {
     const bool generated = !has_headers_ || i >= source_header_.size();
     const auto label = !has_headers_ ? labels[i] :
         generated ? "Column " + std::to_string(i + 1) : source_header_[i];
-    columns_.push_back({next_column_id(), label, i, "", false, generated});
+    columns_.push_back({next_column_id(), label, false, generated});
   }
-  discovered_width_ = width;
-  next_physical_index_ = width;
   refresh_headers();
 }
 
@@ -419,28 +421,29 @@ void CsvIndexedFile::set_csv_options(const std::string& delimiter,
   if (has_headers != has_headers_) {
     finish_index();
     if (!has_headers) {
-      std::vector<std::string> values(next_physical_index_);
+      std::vector<std::string> values(columns_.size());
       std::size_t width = 0;
-      for (const auto& column : columns_) {
-        if (column.generated) continue;
-        values[column.physical_index] = column.name;
-        width = std::max(width, column.physical_index + 1);
+      for (std::size_t i = 0; i < columns_.size(); ++i) {
+        if (columns_[i].generated) continue;
+        values[i] = columns_[i].name;
+        width = i + 1;
       }
-      values.resize(width);
-      editor_->insert_row(0, values);
+      insert_row(0, values);
+      for (auto i = width; i < columns_.size(); ++i) drafts_.at(0).missing.push_back(columns_[i].id);
       relabel_columns(SyntheticHeaders(columns_.size()));
       for (auto& column : columns_) column.generated = true;
     } else {
       if (row_count() == 0) throw std::runtime_error("There is no first row to use as headers.");
-      const auto first_row = editor_->read_row(0);
-      std::vector<std::string_view> names;
-      project_row(first_row, columns_, false, 0, names);
-      editor_->erase_row(0);
+      const auto page = editor_->read_rows(0, 1);
+      const auto& first = page.front();
+      const auto draft = drafts_.find(0);
       for (std::size_t i = 0; i < columns_.size(); ++i) {
-        if (i < names.size()) columns_[i].name = names[i];
-        else columns_[i].name = "Column " + std::to_string(i + 1);
-        columns_[i].generated = i >= names.size();
+        auto& column = columns_[i];
+        column.generated = i >= first.size() || (draft != drafts_.end() &&
+            std::ranges::contains(draft->second.missing, column.id));
+        column.name = column.generated ? "Column " + std::to_string(i + 1) : std::string(first[i].get_sv());
       }
+      delete_row(0);
     }
     has_headers_ = has_headers;
     refresh_headers();
@@ -465,55 +468,18 @@ void CsvIndexedFile::read_csv_options(const std::string& delimiter,
   *this = std::move(next);
 }
 
-void CsvIndexedFile::project_row(
-    const csv::CSVRow& row, const std::vector<CsvColumnDescriptor>& columns, bool keep_missing,
-    std::uint64_t row_id, std::vector<std::string_view>& values) const {
-  const bool has_defaults = std::ranges::any_of(columns, &CsvColumnDescriptor::added);
-  const bool track_fields = has_defaults || !keep_missing;
-  const bool inserted = track_fields && editor_->is_inserted(row_id);
-  const auto changes = track_fields && !inserted
-      ? editor_->changed_columns(row_id) : std::vector<std::size_t>{};
-  const auto original_width = !keep_missing && !changes.empty()
-      ? editor_->read_original_row(row_id).size() : row.size();
-  values.clear();
-  values.reserve(columns.size());
-  std::size_t width = 0;
-  for (const auto& column : columns) {
-    const auto physical = column.physical_index;
-    const bool changed = std::ranges::binary_search(changes, physical);
-    if (physical < row.size() && (physical < original_width || changed) &&
-        (!column.added || inserted || changed)) {
-      values.push_back(row[physical].get_sv());
-      width = values.size();
-    } else {
-      values.push_back(column.default_value);
-      if (column.added) width = values.size();
-    }
-  }
-  if (!keep_missing) values.resize(width);
-}
-
 void CsvIndexedFile::visit_page(const std::vector<csv::CSVRow>& rows, std::uint64_t offset,
                                 std::span<const std::uint64_t> row_ids,
                                 const CsvRowVisitor& visit) const {
-  bool direct = true;
-  for (std::size_t i = 0; direct && i < columns_.size(); ++i) {
-    direct = columns_[i].physical_index == i && !columns_[i].added;
-  }
   std::vector<std::string_view> values;
   values.reserve(columns_.size());
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto& row = rows[i];
     const auto row_id = row_ids.empty() ? offset + i : row_ids[i];
-    if (direct) {
-      values.clear();
-      for (const auto field : row.to_sv_range() | std::views::take(columns_.size())) {
-        values.push_back(field);
-      }
-      values.resize(columns_.size());
-    } else {
-      project_row(row, columns_, true, row_id, values);
+    values.clear();
+    for (const auto field : rows[i].to_sv_range() | std::views::take(columns_.size())) {
+      values.push_back(field);
     }
+    values.resize(columns_.size());
     visit(row_id, values);
   }
 }
@@ -545,30 +511,34 @@ std::vector<std::vector<std::string>> CsvIndexedFile::read_rows(
 
 CsvIndexedFile::SortIndex CsvIndexedFile::build_sort_index(const std::string& column,
                                                           bool descending) const {
-  const auto& descriptor = columns_[column_index(column)];
-  const auto physical = descriptor.physical_index;
+  const auto position = column_index(column);
+  const auto& id = columns_[position].id;
   SortIndex index{column, descending, {}};
   index.row_ids.reserve(row_count());
   std::vector<std::uint64_t> inserted;
   std::vector<std::string> keys(row_count());
   for (std::uint64_t offset = 0; offset < row_count(); offset += kRowsPerPage) {
     const auto count = std::min(kRowsPerPage, row_count() - offset);
-    const auto rows = editor_->read_original_rows(offset, count);
+    const auto rows = editor_->read_rows(offset, count);
     if (rows.size() != count) {
       throw std::runtime_error("CSV changed while sorting");
     }
     for (std::size_t slot = 0; slot < rows.size(); ++slot) {
       const auto row_id = offset + slot;
-      if (editor_->is_inserted(row_id)) {
+      const auto draft = drafts_.find(row_id);
+      if (draft != drafts_.end() && draft->second.inserted) {
         inserted.push_back(row_id);
-      } else {
-        index.row_ids.push_back(row_id);
-        if (descriptor.added) {
-          keys[row_id] = descriptor.default_value;
-        } else if (physical < rows[slot].size()) {
-          keys[row_id] = rows[slot][physical].get_sv();
+        continue;
+      }
+      index.row_ids.push_back(row_id);
+      if (draft != drafts_.end()) {
+        const auto& originals = draft->second.originals;
+        if (const auto it = originals.find(id); it != originals.end()) {
+          keys[row_id] = it->second;
+          continue;
         }
       }
+      if (position < rows[slot].size()) keys[row_id] = rows[slot][position].get_sv();
     }
   }
 
@@ -662,12 +632,9 @@ void CsvIndexedFile::refresh_headers() {
   headers_ = ColumnNames(columns_);
   column_ids_.clear();
   generated_columns_.clear();
-  logical_position_by_physical_.assign(next_physical_index_, columns_.size());
-  for (std::size_t i = 0; i < columns_.size(); ++i) {
-    const auto& column = columns_[i];
+  for (const auto& column : columns_) {
     column_ids_.push_back(column.id);
     generated_columns_.push_back(column.generated);
-    logical_position_by_physical_[column.physical_index] = i;
   }
 }
 
@@ -698,74 +665,97 @@ std::vector<CsvColumnDescriptor> CsvIndexedFile::ordered_columns(
 
 CsvRowChanges CsvIndexedFile::row_changes(std::uint64_t row) const {
   if (row >= row_count()) throw std::out_of_range("row index out of bounds");
-  CsvRowChanges changes{editor_->is_inserted(row), {}, {}};
-  for (const auto physical : editor_->changed_columns(row)) {
-    if (physical >= logical_position_by_physical_.size()) continue;
-    const auto position = logical_position_by_physical_[physical];
-    if (position == columns_.size()) continue;
-    const auto& column = columns_[position];
-    if (column.added && !changes.inserted &&
-        editor_->read_cell(row, physical) == column.default_value) continue;
+  const auto draft = drafts_.find(row);
+  if (draft == drafts_.end()) return {};
+  CsvRowChanges changes{draft->second.inserted, {}, {}};
+  for (const auto& column : columns_) {
+    if (!draft->second.originals.contains(column.id)) continue;
     changes.columns.push_back(column.name);
     changes.column_ids.push_back(column.id);
   }
   return changes;
 }
 
-bool CsvIndexedFile::edit_cell(const std::uint64_t row,
-                               const std::string& column,
-                               const std::string& value) {
-  const auto& descriptor = columns_[column_index(column)];
+bool CsvIndexedFile::edit_cell(std::uint64_t row, const std::string& column, const std::string& value) {
+  const auto position = column_index(column);
   if (row >= row_count()) throw std::out_of_range("row index out of bounds");
-  const auto physical = descriptor.physical_index;
-  const bool inserted = editor_->is_inserted(row);
-  const bool added_default = descriptor.added && !inserted &&
-      !std::ranges::binary_search(editor_->changed_columns(row), physical);
-  const bool unchanged = added_default || physical >= editor_->field_count(row)
-      ? value == descriptor.default_value : value == editor_->read_cell(row, physical);
-  if (!unchanged) {
-    editor_->set_cell(row, physical, value);
-    discard_save_file();
-    modified_ = true;
+  const auto& id = columns_[position].id;
+  const auto original = editor_->read_rows(row, 1);
+  const auto& record = original.front();
+  const auto before = position < record.size() ? record[position].get_sv() : std::string_view{};
+  if (before == value) {
+    const auto draft = drafts_.find(row);
+    return draft != drafts_.end() && draft->second.originals.contains(id);
   }
-  if (descriptor.added && !inserted) return value != descriptor.default_value;
-  return std::ranges::binary_search(editor_->changed_columns(row), physical);
+  editor_->set_cell(row, position, value);
+  auto& draft = drafts_[row];
+  std::erase(draft.missing, id);
+  auto [saved, first] = draft.originals.try_emplace(id, before);
+  if (!first && saved->second == value) draft.originals.erase(saved);
+  const bool changed = draft.originals.contains(id);
+  if (!draft.inserted && draft.originals.empty()) drafts_.erase(row);
+  discard_save_file();
+  modified_ = true;
+  return changed;
+}
+
+// Shift only draft metadata, never a vector proportional to the source size.
+void CsvIndexedFile::shift_drafts(std::uint64_t row, bool inserting) {
+  if (inserting) {
+    auto it = drafts_.end();
+    while (it != drafts_.begin() && std::prev(it)->first >= row) {
+      auto node = drafts_.extract(std::prev(it));
+      ++node.key();
+      it = drafts_.insert(it, std::move(node));
+    }
+    drafts_[row].inserted = true;
+  } else {
+    drafts_.erase(row);
+    for (auto it = drafts_.upper_bound(row); it != drafts_.end();) {
+      auto node = drafts_.extract(it++);
+      --node.key();
+      drafts_.insert(it, std::move(node));
+    }
+  }
 }
 
 void CsvIndexedFile::delete_row(std::uint64_t row) {
   if (row >= row_count()) throw std::out_of_range("row index out of bounds");
   editor_->erase_row(row);
+  shift_drafts(row, false);
   mark_modified();
-}
-
-std::vector<std::string> CsvIndexedFile::physical_row(const std::vector<std::string>& values) const {
-  if (values.size() != columns_.size()) {
-    throw std::runtime_error("inserted row must match header shape");
-  }
-  std::vector<std::string> physical(next_physical_index_);
-  for (std::size_t i = 0; i < columns_.size(); ++i) {
-    physical[columns_[i].physical_index] = values[i];
-  }
-  return physical;
 }
 
 void CsvIndexedFile::insert_row(std::uint64_t row, const std::vector<std::string>& values) {
   if (row > row_count()) throw std::out_of_range("row index out of bounds");
-  editor_->insert_row(row, physical_row(values));
+  if (values.size() != columns_.size()) throw std::runtime_error("inserted row must match header shape");
+  editor_->insert_row(row, values);
+  shift_drafts(row, true);
   mark_modified();
 }
 
 void CsvIndexedFile::append_row(const std::vector<std::string>& values) {
-  const auto physical = physical_row(values);
+  // Insert against the visible schema before a later record can widen it.
+  const auto slot = row_count();
+  insert_row(slot, values);
   finish_index();
-  editor_->insert_row(row_count(), physical);
-  mark_modified();
+  const auto last = row_count() - 1;
+  if (slot != last) {
+    editor_->move_row(slot, last);
+    auto node = drafts_.extract(slot);
+    node.key() = last;
+    drafts_.insert(std::move(node));
+  }
 }
 
 void CsvIndexedFile::swap_rows(std::uint64_t first, std::uint64_t second) {
   if (first >= row_count() || second >= row_count()) throw std::out_of_range("row index out of bounds");
   if (first == second) return;
   editor_->swap_rows(first, second);
+  auto a = drafts_.extract(first);
+  auto b = drafts_.extract(second);
+  if (a) { a.key() = second; drafts_.insert(std::move(a)); }
+  if (b) { b.key() = first; drafts_.insert(std::move(b)); }
   mark_modified();
 }
 
@@ -779,8 +769,11 @@ void CsvIndexedFile::insert_column(std::uint64_t column, const std::string& name
   }
   finish_index();
   if (column > columns_.size()) throw std::out_of_range("column index out of bounds");
-  columns_.insert(columns_.begin() + static_cast<std::ptrdiff_t>(column),
-                  {next_column_id(), name, next_physical_index_++, value, true, !has_headers_});
+  const auto id = next_column_id();
+  auto key = name.empty() || editor_->has_column(name) ? id : name;
+  while (editor_->has_column(key)) key += ':';
+  editor_->insert_column(column, key, value);
+  columns_.insert(columns_.begin() + static_cast<std::ptrdiff_t>(column), {id, name, true, !has_headers_});
   if (!has_headers_) relabel_columns(SyntheticHeaders(columns_.size()));
   refresh_headers();
   mark_modified();
@@ -796,6 +789,9 @@ void CsvIndexedFile::rename_column(const std::string& column, const std::string&
   })) {
     throw std::runtime_error("column already exists: " + name);
   }
+  // Header promotion can leave the document's internal keys different
+  // from the UI labels. The conversion writer handles these collisions.
+  if (!editor_->has_column(name)) editor_->rename_column(column_index(column), name);
   descriptor.name = name;
   descriptor.generated = false;
   refresh_headers();
@@ -806,6 +802,14 @@ void CsvIndexedFile::delete_column(const std::string& column) {
   finish_index();
   if (columns_.size() <= 1) throw std::runtime_error("cannot delete the last column");
   const auto index = column_index(column);
+  editor_->erase_column(index);
+  const auto& id = columns_[index].id;
+  std::erase_if(drafts_, [&](auto& entry) {
+    auto& draft = entry.second;
+    draft.originals.erase(id);
+    std::erase(draft.missing, id);
+    return !draft.inserted && draft.originals.empty();
+  });
   columns_.erase(columns_.begin() + static_cast<std::ptrdiff_t>(index));
   if (!has_headers_) relabel_columns(SyntheticHeaders(columns_.size()));
   refresh_headers();
@@ -840,13 +844,12 @@ void CsvIndexedFile::reload() {
                         quote != '\0' ? std::string(1, quote) : "");
   format_.header_row(has_headers_ ? 0 : -1);
   output_format_ = format_;
-  source_header_ = has_headers_ ? editor_->column_names() : std::vector<std::string>{};
+  source_header_ = has_headers_ ? editor_->columns() : std::vector<std::string>{};
 
   sort_index_.reset();
   prepared_path_.reset();
   prepared_editor_.reset();
-  discovered_width_ = 0;
-  next_physical_index_ = 0;
+  drafts_.clear();
   next_column_id_ = 0;
   column_id_prefix_ = "@csvzall:";
   while (std::ranges::any_of(source_header_, [&](const auto& name) {
@@ -856,20 +859,52 @@ void CsvIndexedFile::reload() {
   }
   columns_.clear();
   advance_index(kRowsPerPage);
-  newline_ = editor_->newline();
+  remember_first_boundary();
   add_discovered_columns();
 
   // Deleting the last row of a headerless file retains its editable columns.
   if (columns_.empty() && !has_headers_ && !known_columns.empty()) {
     const auto labels = SyntheticHeaders(known_columns.size());
     for (std::size_t i = 0; i < labels.size(); ++i) {
-      columns_.push_back({next_column_id(), labels[i], i, "", false, true});
+      columns_.push_back({next_column_id(), labels[i], false, true});
     }
-    discovered_width_ = next_physical_index_ = labels.size();
+    restore_empty_columns();
   }
   if (columns_.empty()) throw std::runtime_error("input appears to have no header row");
   refresh_headers();
   modified_ = false;
+}
+
+// A headerless document with no rows has no physical schema. Keep the
+// visible columns available for the next insertion, even after saving.
+void CsvIndexedFile::restore_empty_columns() {
+  while (editor_->n_cols() < columns_.size()) {
+    const auto i = editor_->n_cols();
+    editor_->insert_column(i, columns_[i].id, "");
+  }
+}
+
+void CsvIndexedFile::remember_first_boundary() {
+  first_boundary_ = file_size_;
+  if (!row_count()) return;
+  const auto page = editor_->read_rows(0, 1);
+  const auto& first = page.front();
+  first_boundary_ = first.byte_offset() + (source_has_headers_ ? 0 : first.raw_length());
+}
+
+// Only dialect and view-order conversion needs a separator outside Document.
+// Look at the indexed boundary so quoted newlines cannot affect detection.
+std::string CsvIndexedFile::source_newline() const {
+  std::ifstream input(input_path_, std::ios::binary);
+  const auto offset = source_has_headers_ && first_boundary_ ? first_boundary_ - 1 : first_boundary_;
+  input.seekg(static_cast<std::streamoff>(offset));
+  const auto ch = input.get();
+  if (ch == '\r') return !source_has_headers_ && input.peek() == '\n' ? "\r\n" : "\r";
+  if (source_has_headers_ && ch == '\n' && offset) {
+    input.seekg(static_cast<std::streamoff>(offset - 1));
+    if (input.get() == '\r') return "\r\n";
+  }
+  return "\n";
 }
 
 bool CsvIndexedFile::source_changed() const {
@@ -960,35 +995,53 @@ void CsvIndexedFile::write_save_file(const std::filesystem::path& path,
   const bool same_dialect = format_.get_delim() == output_format_.get_delim() &&
       format_.get_quote_char() == output_format_.get_quote_char() &&
       format_.is_quoting_enabled() == output_format_.is_quoting_enabled();
-  bool same_layout = save_columns.size() == discovered_width_ && editor_->column_count() <= discovered_width_;
-  for (std::size_t i = 0; same_layout && i < save_columns.size(); ++i) {
-    same_layout = !save_columns[i].added && save_columns[i].physical_index == i;
-  }
-  prepared_path_.reset();
-  prepared_editor_.reset();
-  if (same_layout && same_dialect && has_headers_ == source_has_headers_ && header == source_header_) {
+  const bool same_order = std::ranges::equal(save_columns, columns_, {}, &CsvColumnDescriptor::id,
+                                              &CsvColumnDescriptor::id);
+  // A retained empty schema can have internal column IDs beyond a short
+  // header. Never publish those IDs as user-visible fields.
+  const auto names = std::span(editor_->columns());
+  const bool compatible_header = has_headers_ == source_has_headers_ &&
+      (!has_headers_ || (header.size() <= names.size() &&
+          std::ranges::equal(header, names.first(header.size())) &&
+          std::ranges::all_of(names.subspan(header.size()), &std::string::empty)));
+  discard_save_file();
+  if (same_order && same_dialect && compatible_header) {
     prepared_editor_ = editor_->write_and_open(destination);
   } else {
+    const auto newline = source_newline();
+    std::vector<std::size_t> order;
+    for (const auto& column : save_columns) order.push_back(column_index(column.id));
     std::ofstream output(path, std::ios::binary);
     if (!output) throw std::runtime_error("unable to open temporary save file: " + destination);
     if (has_bom_) output << "\xEF\xBB\xBF";
-    if (has_headers_) WriteRow(output, header, output_format_, newline_, !has_bom_);
+    if (has_headers_) WriteRow(output, header, output_format_, newline, !has_bom_);
     std::vector<std::string_view> values;
     for (std::uint64_t offset = 0; offset < row_count(); offset += kRowsPerPage) {
       const auto rows = editor_->read_rows(offset, std::min(kRowsPerPage, row_count() - offset));
       for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto row_id = offset + i;
-        project_row(rows[i], save_columns, false, row_id, values);
-        WriteRow(output, values, output_format_, newline_, !has_bom_ && !has_headers_ && row_id == 0);
+        const auto& row = rows[i];
+        const auto draft = drafts_.find(row_id);
+        values.clear();
+        std::size_t width = 0;
+        for (const auto index : order) {
+          const bool present = index < row.size() && (draft == drafts_.end() ||
+              !std::ranges::contains(draft->second.missing, columns_[index].id));
+          values.push_back(present ? row[index].get_sv() : std::string_view{});
+          if (present) width = values.size();
+        }
+        values.resize(width);
+        WriteRow(output, values, output_format_, newline, !has_bom_ && !has_headers_ && row_id == 0);
       }
     }
     output.close();
     if (!output) throw std::runtime_error("failed to write temporary save file: " + destination);
     auto saved_format = output_format_;
     saved_format.header_row(has_headers_ ? 0 : -1);
-    prepared_editor_ = std::make_unique<csv::IndexedCSV>(destination, saved_format);
+    prepared_editor_ = std::make_unique<csv::Document>(destination, saved_format);
     while (!prepared_editor_->complete()) prepared_editor_->advance(4096);
   }
+  prepared_header_ = std::move(header);
   prepared_columns_ = std::move(save_columns);
   prepared_path_ = path;
 }
@@ -1016,14 +1069,14 @@ void CsvIndexedFile::commit_save_file(const std::filesystem::path& path) {
   format_ = output_format_;
   format_.header_row(has_headers_ ? 0 : -1);
   source_has_headers_ = has_headers_;
-  source_header_ = has_headers_ ? editor_->column_names() : std::vector<std::string>{};
+  source_header_ = std::move(prepared_header_);
+  drafts_.clear();
+  remember_first_boundary();
   columns_ = std::move(prepared_columns_);
-  discovered_width_ = next_physical_index_ = columns_.size();
+  restore_empty_columns();
   for (std::size_t i = 0; i < columns_.size(); ++i) {
     auto& column = columns_[i];
-    column.physical_index = i;
     column.added = false;
-    column.default_value.clear();
     column.generated = !has_headers_ || i >= source_header_.size();
     if (has_headers_) {
       column.name = column.generated ? "Column " + std::to_string(i + 1) : source_header_[i];
@@ -1038,6 +1091,7 @@ void CsvIndexedFile::commit_save_file(const std::filesystem::path& path) {
 void CsvIndexedFile::discard_save_file() {
   prepared_path_.reset();
   prepared_editor_.reset();
+  prepared_header_.clear();
   prepared_columns_.clear();
 }
 

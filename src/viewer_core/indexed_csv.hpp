@@ -3,12 +3,13 @@
 #include <array>
 
 #include <csv.hpp>
-#include <csv_indexed.hpp>
+#include <csv_document.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -22,8 +23,6 @@ namespace csvzall::viewer {
 struct CsvColumnDescriptor {
   std::string id;
   std::string name;
-  std::size_t physical_index;
-  std::string default_value;
   bool added = false;
   bool generated = false;
 };
@@ -110,14 +109,21 @@ class CsvIndexedFile {
 
   [[nodiscard]] SortIndex build_sort_index(const std::string& column, bool descending) const;
   void mark_modified();
-  void project_row(const csv::CSVRow& row, const std::vector<CsvColumnDescriptor>& columns,
-                   bool keep_missing, std::uint64_t row_id,
-                   std::vector<std::string_view>& values) const;
+  // Only edited rows need UI metadata. Document owns the actual cell values.
+  struct Draft {
+    bool inserted = false;
+    std::unordered_map<std::string, std::string> originals;
+    // A header converted into a data row can be narrower than the schema.
+    std::vector<std::string> missing;
+  };
+  void shift_drafts(std::uint64_t row, bool inserting);
+  void restore_empty_columns();
+  void remember_first_boundary();
+  [[nodiscard]] std::string source_newline() const;
   void visit_page(const std::vector<csv::CSVRow>& rows, std::uint64_t offset,
                   std::span<const std::uint64_t> row_ids, const CsvRowVisitor& visit) const;
   [[nodiscard]] std::size_t column_index(const std::string& column) const;
   void refresh_headers();
-  [[nodiscard]] std::vector<std::string> physical_row(const std::vector<std::string>& values) const;
   [[nodiscard]] std::vector<CsvColumnDescriptor> ordered_columns(
       const std::vector<std::string>& names) const;
   void reload();
@@ -130,17 +136,16 @@ class CsvIndexedFile {
   std::string file_name_;
   std::vector<std::string> headers_;
   std::vector<CsvColumnDescriptor> columns_;
-  std::vector<std::size_t> logical_position_by_physical_;
+  std::map<std::uint64_t, Draft> drafts_;
   std::vector<std::string> column_ids_;
   std::vector<bool> generated_columns_;
-  std::optional<csv::IndexedCSV> editor_;
-  std::size_t discovered_width_ = 0;
-  std::size_t next_physical_index_ = 0;
+  std::optional<csv::Document> editor_;
   std::size_t next_column_id_ = 0;
   std::string column_id_prefix_ = "@csvzall:";
   std::optional<std::filesystem::path> prepared_path_;
   std::vector<CsvColumnDescriptor> prepared_columns_;
-  std::unique_ptr<csv::IndexedCSV> prepared_editor_;
+  std::unique_ptr<csv::Document> prepared_editor_;
+  std::vector<std::string> prepared_header_;
   bool source_has_headers_ = true;
   std::vector<std::string> source_header_;
   std::optional<SortIndex> sort_index_;
@@ -153,7 +158,7 @@ class CsvIndexedFile {
   bool has_bom_ = false;
   bool modified_ = false;
   bool allow_rename_recovery_ = true;
-  std::string newline_ = "\n";
+  std::uint64_t first_boundary_ = 0;
 };
 
 enum class CsvViewDataMode {

@@ -545,3 +545,58 @@ TEST_CASE("view dialect: blank records cannot shift page offsets", "[view-dialec
   CHECK(data.read_rows(0, 100) == expected);
   for (std::size_t index = 0; index < expected.size(); ++index) CHECK(data.read_rows(index, 1).at(0) == expected[index]);
 }
+
+TEST_CASE("view drafts follow logical rows and stable column IDs until publication", "[view-dialect]") {
+  CsvFixture file("id,score\r\na,10\r\nb,20\r\nc,30\r\n");
+  auto data = file.open();
+  const auto score = data.column_ids().at(1);
+  REQUIRE(data.edit_cell(1, score, "99"));
+  data.insert_row(0, {"draft", "100"});
+  data.insert_row(1, {"drop", "0"});
+  data.swap_rows(0, 3);
+  data.delete_row(1);
+  CHECK(data.row_changes(2).inserted);
+  CHECK(data.row_changes(0).column_ids == std::vector<std::string>{score});
+  data.insert_column(1, "review", "pending");
+  const auto review = data.column_ids().at(1);
+  data.rename_column(score, "points");
+  CHECK(data.row_changes(0).columns == std::vector<std::string>{"points"});
+  CHECK(data.edit_cell(0, review, "done"));
+  CHECK_FALSE(data.edit_cell(0, review, "pending"));
+  CHECK(data.row_changes(0).column_ids == std::vector<std::string>{score});
+  const auto sorted = data.read_sorted_rows(0, 4, score, true);
+  CHECK(sorted.row_ids == std::vector<std::uint64_t>{3, 0, 1, 2});
+  CHECK(sorted.rows.at(1) == std::vector<std::string>{"b", "pending", "99"});
+  data.save();
+  CHECK(file.bytes() == "id,review,points\r\nb,pending,99\r\na,pending,10\r\ndraft,pending,100\r\nc,pending,30\r\n");
+  CHECK_FALSE(data.row_changes(2).inserted);
+  CHECK(data.row_changes(0).columns.empty());
+  CHECK(data.read_sorted_rows(0, 1, score, true).row_ids.front() == 2);
+}
+
+TEST_CASE("view conversions preserve record separators and short generated headers", "[view-dialect]") {
+  SECTION("retained columns do not leak internal IDs after deleting the widest row") {
+    CsvFixture file("a,b\n1,2,3\n");
+    auto data = file.open(csv::CSVFormat().delimiter(',').header_row(0));
+    data.delete_row(0);
+    data.save();
+    CHECK(file.bytes() == "a,b\n");
+    data.insert_row(0, {"4", "5", "6"});
+    data.save();
+    CHECK(file.bytes() == "a,b\n4,5,6\n");
+  }
+  SECTION("headerless multiline data uses the first logical record separator") {
+    CsvFixture file("\"a\nb\",c\r\nd,e\r\n");
+    auto data = file.open(csv::CSVFormat().delimiter(',').no_header());
+    data.set_csv_options(";", "\"", false);
+    data.save();
+    CHECK(file.bytes() == "\"a\nb\";c\r\nd;e\r\n");
+  }
+  SECTION("demoting a short header must not materialize missing cells") {
+    CsvFixture file("a,b\r\n1,2,3\r\n");
+    auto data = file.open(csv::CSVFormat().delimiter(',').header_row(0));
+    data.set_csv_options(",", "\"", false);
+    data.save();
+    CHECK(file.bytes() == "a,b\r\n1,2,3\r\n");
+  }
+}

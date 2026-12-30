@@ -98,7 +98,9 @@ const handlers = {
   open({ name, buffer }) {
     ensureReady();
     const nextPath = `/working/${activePath.startsWith('/working/0-') ? 1 : 0}-${safeFileName(name)}`;
-    moduleInstance.FS.writeFile(nextPath, new Uint8Array(buffer));
+    // The host transferred this buffer to our worker. MEMFS can keep it
+    // for the lifetime of the source without making another whole-file copy.
+    moduleInstance.FS.writeFile(nextPath, new Uint8Array(buffer), { canOwn: true });
     let next;
     try {
       next = moduleInstance.CsvViewData.open(nextPath);

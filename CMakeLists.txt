@@ -105,7 +105,7 @@ endfunction()
 # 3) In-repo submodule at external/csv-parser
 # 4) FetchContent fallback for source archives or checkouts without submodules
 set(CSV_PARSER_ROOT "" CACHE PATH "Path to csv-parser checkout (must contain include/ and single_include/)")
-set(CSVZALL_CSV_PARSER_GIT_TAG "2e03677d34b5140a0b634f8f044069a9d4720e1e"
+set(CSVZALL_CSV_PARSER_GIT_TAG "49b52ebaa54dd28beb6bcc07a7537a7387ab0d6f"
     CACHE STRING "csv-parser revision used by FetchContent fallback")
 
 set(CSVZALL_IN_REPO_CSV_PARSER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/csv-parser")
@@ -128,10 +128,10 @@ function(csvzall_validate_csv_parser source_dir)
       "Expected split DataFrame headers and native CSVRow::byte_offset().")
   endif()
 
-  if(NOT EXISTS "${source_dir}/extras/csv_indexed.hpp")
+  if(NOT EXISTS "${source_dir}/extras/csv_document.hpp")
     message(FATAL_ERROR
-      "csv-parser checkout has no indexed CSV editor: ${source_dir}\n"
-      "Update csv-parser to a revision with the csv_indexed extra.")
+      "csv-parser checkout has no csv::Document: ${source_dir}\n"
+      "Use csv-parser v5.12.0 or newer, or disable CSVZALL_PREFER_SIBLING_CSV_PARSER.")
   endif()
 
   file(READ "${_csvzall_csv_row}" _csvzall_csv_row_content)
@@ -207,6 +207,11 @@ if((EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten") AND CSVZALL_ENABLE_VI
     ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_wasm/viewer_wasm.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_core/indexed_csv.cpp)
   target_link_libraries(csvzall_viewer_wasm PRIVATE csv csv_indexed)
+  # Strip unused parser and Document operations across archive boundaries.
+  foreach(_target csv csv_indexed csvzall_viewer_wasm)
+    target_compile_options(${_target} PRIVATE "$<$<CONFIG:Release>:-flto>")
+  endforeach()
+  target_link_options(csvzall_viewer_wasm PRIVATE "$<$<CONFIG:Release>:-flto>")
   target_compile_options(csv_indexed PRIVATE -fexceptions)
   target_include_directories(csvzall_viewer_wasm
     PRIVATE
