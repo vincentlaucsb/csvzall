@@ -46,6 +46,7 @@ function guessColumn(columns, patterns) {
 export function mountChartForm(root, options) {
   const doc = root.ownerDocument;
   const { schema, fetchJson, postJson } = options;
+  const sourceColumns = () => schema.sourceColumns ?? schema.columns;
   let disposed = false, busy = false;
   const listeners = [];
   const on = (node, type, handler) => {
@@ -61,7 +62,7 @@ export function mountChartForm(root, options) {
   const chartId = root.querySelector('#chart-id');
   const chartTitleField = root.querySelector('#chart-title-field');
   const chartTitle = root.querySelector('#chart-title');
-  let currentColumns = [...schema.columns];
+  let currentColumns = [...sourceColumns()];
   const chartColumnGrid = root.querySelector('#chart-column-grid');
   const chartPrimaryColumnLabel = root.querySelector('#chart-primary-column-label');
   const chartValueColumn2Field = root.querySelector('#chart-value-column-2-field');
@@ -118,7 +119,8 @@ export function mountChartForm(root, options) {
   const tableForm = mountTableForm(chartTableRoot, {
     showSource: false,
     showAutoUpdate: false,
-    columns: schema.columns,
+    columns: sourceColumns(),
+    queryColumns: schema.queryColumns,
     preview: options.previewTable ?? (async (value) => {
       const result = await postJson('/api/sql-query', { sql: tableQuery(value, 20) });
       return rowsToMarkdownTable(result.columns, result.rows);
@@ -144,12 +146,12 @@ export function mountChartForm(root, options) {
   options.decorateButton?.(chartForm.querySelector('button[type="submit"]'), 'device-floppy', 'Save chart');
   const baseName = stripCsvExtension(schema.file);
   const baseSlug = slugify(baseName);
-  const guessedDateColumn = () => guessColumn(schema.columns, ['date', 'day', 'attendance_date']);
-  const guessedValueColumn = () => guessColumn(schema.columns, ['count', 'value', 'total']);
-  const guessedLabelColumn = () => guessColumn(schema.columns, ['content', 'label', 'note', 'description']);
+  const guessedDateColumn = () => guessColumn(sourceColumns(), ['date', 'day', 'attendance_date']);
+  const guessedValueColumn = () => guessColumn(sourceColumns(), ['count', 'value', 'total']);
+  const guessedLabelColumn = () => guessColumn(sourceColumns(), ['content', 'label', 'note', 'description']);
   let currentCharts = [];
   let selectedChartId = '';
-  populateColumnSelect(chartDateColumn, schema.columns, { preferred: guessedDateColumn() });
+  populateColumnSelect(chartDateColumn, sourceColumns(), { preferred: guessedDateColumn() });
   populateColumnSelect(chartValueColumn, currentColumns, { optional: true, preferred: guessedValueColumn() });
   populateColumnSelect(chartValueColumn2, currentColumns, { optional: true });
   populateColumnSelect(chartLabelColumn, currentColumns, { optional: true, preferred: guessedLabelColumn() });
@@ -253,7 +255,7 @@ export function mountChartForm(root, options) {
       end: '',
       lookback: markdown ? '' : '1y',
       output: markdown ? `charts/${baseSlug}_${type}.md` : `charts/${baseSlug}_${type}.svg`,
-      columns: markdown ? schema.columns : [],
+      columns: markdown ? sourceColumns() : [],
       sql: '',
       runOnSave: true,
     };
@@ -301,11 +303,11 @@ export function mountChartForm(root, options) {
     } else if (type === 'bar') {
       chartPrimaryColumnLabel.textContent = 'Label column';
       chartLabelColumnLabel.textContent = 'Unused';
-      if (!chartValueColumn.value) chartValueColumn.value = guessedValueColumn() || schema.columns[0] || '';
+      if (!chartValueColumn.value) chartValueColumn.value = guessedValueColumn() || sourceColumns()[0] || '';
     } else {
       chartPrimaryColumnLabel.textContent = 'X column';
       chartLabelColumnLabel.textContent = 'Series column';
-      if (!chartValueColumn.value) chartValueColumn.value = guessedValueColumn() || schema.columns[0] || '';
+      if (!chartValueColumn.value) chartValueColumn.value = guessedValueColumn() || sourceColumns()[0] || '';
     }
   };
 
@@ -328,12 +330,15 @@ export function mountChartForm(root, options) {
   };
 
   const refreshChartColumnOptions = (values = {}) => {
-    currentColumns = [...new Set([...schema.columns, ...(values.availableColumns ?? []), values.date, values.value, values.value2, values.label, ...(values.extraValues ?? [])].filter(Boolean))];
+    const recipeColumns = values.sql || !schema.sourceColumns
+      ? [...(values.availableColumns ?? []), values.date, values.value, values.value2, values.label, ...(values.extraValues ?? [])]
+      : [];
+    currentColumns = [...new Set([...sourceColumns(), ...recipeColumns].filter(Boolean))];
     populateColumnSelect(chartDateColumn, currentColumns, { preferred: values.date ?? guessedDateColumn() });
     populateColumnSelect(chartValueColumn, currentColumns, { optional: true, preferred: values.value ?? guessedValueColumn() });
     populateColumnSelect(chartValueColumn2, currentColumns, { optional: true, preferred: values.value2 ?? '' });
     populateColumnSelect(chartLabelColumn, currentColumns, { optional: true, preferred: values.label ?? guessedLabelColumn() });
-    tableForm.setColumns(schema.columns, values.columns ?? []);
+    tableForm.setColumns(sourceColumns(), values.columns ?? [], schema.queryColumns);
   };
 
   const applyChartValues = (values) => {
@@ -471,7 +476,7 @@ export function mountChartForm(root, options) {
     try {
       const columns = sql ? (options.loadQueryColumns
         ? await options.loadQueryColumns(sql)
-        : (await postJson('/api/sql-query', { sql: tableQuery({ sql }, 0) })).columns) : schema.columns;
+        : (await postJson('/api/sql-query', { sql: tableQuery({ sql }, 0) })).columns) : sourceColumns();
       if (disposed || revision !== queryRevision) return;
       if (!Array.isArray(columns) || !columns.length) throw new Error('The query returned no columns.');
       const values = { date: chartDateColumn.value, value: chartValueColumn.value, value2: chartValueColumn2.value, label: chartLabelColumn.value };

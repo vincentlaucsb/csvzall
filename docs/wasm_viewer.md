@@ -11,8 +11,8 @@ is intentionally scoped to plain local CSV viewing/editing:
 - save the rewritten CSV in the virtual filesystem and download it.
 
 The Vite demo runs the Emscripten module inside a module Web Worker. The main
-thread owns AG Grid and the loading dialog, while the worker owns WASM startup,
-CSV indexing, row reads, edit mutations, reset, and save/download bytes.
+thread renders AG Grid. The worker returns the first page and continues indexing
+in batches. It also owns row reads, edit mutations, reset, and save/download bytes.
 
 SQLite, plotting, gzip/zip input, and native save-in-place behavior are outside
 this prototype.
@@ -52,6 +52,29 @@ cd src/viewer_wasm/web
 npm install
 npm run build
 ```
+
+### Browser tests and screenshots
+
+After building the web app, run these commands from `src/viewer_wasm/web`.
+
+```sh
+npx playwright install chromium
+npm run screenshots
+```
+
+Playwright opens a CSV in the built viewer and saves light and dark PNGs under
+`out/playwright/` at the repository root. Use `npm run test:ui` to run the full
+browser suite. The WASM build job uploads the images and any failure traces
+in its `viewer-screenshots` artifact.
+
+To compare two native Release executables using the same Chromium installation,
+run `node e2e/bench-native.mjs <baseline-executable> <candidate-executable>`
+from the web directory. It alternates their launch order on generated 100,000-
+and 500,000-row files. Each JSON line reports elapsed time from process launch
+to helper readiness and to painted values, elapsed time for the first grid edit,
+and resident memory of the helper at the first page, full index, and first edit.
+
+### Local development
 
 For local iteration:
 

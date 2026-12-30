@@ -12,9 +12,7 @@
 
 namespace csvzall::pipeline::commands {
 
-using CsvRowIndexEntry = ::csvzall::viewer::CsvRowIndexEntry;
 using CsvColumnDescriptor = ::csvzall::viewer::CsvColumnDescriptor;
-using CsvLogicalRow = ::csvzall::viewer::CsvLogicalRow;
 using CsvViewDataMode = ::csvzall::viewer::CsvViewDataMode;
 
 class CsvIndexedFile {
@@ -64,6 +62,12 @@ class CsvViewData {
   [[nodiscard]] const std::string& file_name() const;
   [[nodiscard]] const std::vector<std::string>& headers() const;
   [[nodiscard]] std::uint64_t row_count() const;
+  [[nodiscard]] bool index_complete() const;
+  void advance_index();
+  void finish_index();
+  [[nodiscard]] const std::vector<std::string>& column_ids() const;
+  [[nodiscard]] const std::vector<bool>& generated_columns() const;
+  [[nodiscard]] bool has_column(const std::string& column) const;
   [[nodiscard]] std::uint64_t file_size() const;
   [[nodiscard]] std::string delimiter() const;
   [[nodiscard]] std::string quote() const;
@@ -77,12 +81,18 @@ class CsvViewData {
       std::uint64_t offset,
       std::uint64_t limit) const;
   [[nodiscard]] ::csvzall::viewer::CsvSortedPage read_sorted_rows(
-      std::uint64_t offset, std::uint64_t limit, const std::string& column, bool descending) const;
+      std::uint64_t offset, std::uint64_t limit, const std::string& column, bool descending);
+  void visit_rows(std::uint64_t offset, std::uint64_t limit,
+                  const ::csvzall::viewer::CsvRowVisitor& visit) const;
+  void visit_sorted_rows(std::uint64_t offset, std::uint64_t limit,
+                         const std::string& column, bool descending,
+                         const ::csvzall::viewer::CsvRowVisitor& visit);
 
   [[nodiscard]] ::csvzall::viewer::CsvRowChanges row_changes(std::uint64_t row) const;
   bool edit_cell(std::uint64_t row, const std::string& column, const std::string& value);
   void delete_row(std::uint64_t row);
   void insert_row(std::uint64_t row, const std::vector<std::string>& values);
+  void append_row(const std::vector<std::string>& values);
   void swap_rows(std::uint64_t first, std::uint64_t second);
   void insert_column(std::uint64_t column, const std::string& name, const std::string& value);
   void rename_column(const std::string& column, const std::string& name);
@@ -111,7 +121,7 @@ struct ViewServerOptions {
 
 class ViewServer {
  public:
-  ViewServer(const CsvViewData& data, const LoggerCallbacks& logger);
+  ViewServer(CsvViewData data, const LoggerCallbacks& logger);
   ViewServer(const std::string& json_path, const LoggerCallbacks& logger);
   ~ViewServer();
 

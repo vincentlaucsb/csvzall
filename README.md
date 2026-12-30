@@ -557,13 +557,15 @@ They also force pinned in-tree dependency sources for simdjson, nlohmann/json,
 and svgplot instead of using system packages that happen to be installed on the
 release runner.
 
+See the [benchmark directory](benchmarks/README.md) for reproducible viewer comparisons and historical results.
+
 ## Dependencies
 
 ### Core runtime
 
 | Library | Author / maintainer | Role | How it's sourced |
 |---|---|---|---|
-| [csv-parser 5.7.0](https://github.com/vincentlaucsb/csv-parser/releases/tag/v5.7.0) | [Vincent La](https://github.com/vincentlaucsb) | CSV parsing, writing, and scalar type classification | Local checkout preferred; in-repo submodule for CI/release builds; pinned FetchContent fallback |
+| [csv-parser 5.12.0](https://github.com/vincentlaucsb/csv-parser/releases/tag/v5.12.0) | [Vincent La](https://github.com/vincentlaucsb) | CSV parsing, writing, scalar type classification and file-backed editing with `csv::Document` | Local checkout preferred, in-repo submodule for CI/release builds, pinned FetchContent fallback |
 | [simdjson](https://github.com/simdjson/simdjson) v3.13.0 | [Daniel Lemire](https://github.com/lemire), [Geoff Langdale](https://github.com/geofflangdale), and contributors | Chart configuration parsing and mapping-driven `json extract` | System package if `CSVZALL_PREFER_SYSTEM_SIMDJSON=ON`; FetchContent fallback; release workflows force FetchContent/static linkage |
 | [JSON for Modern C++](https://github.com/nlohmann/json) v3.12.0 | [Niels Lohmann](https://github.com/nlohmann) and contributors | JSON serialization and configuration helpers | System package if `CSVZALL_PREFER_SYSTEM_NLOHMANN_JSON=ON`; FetchContent fallback; release workflows force FetchContent |
 | [argparse](https://github.com/p-ranav/argparse) v3.1 | [Pranav](https://github.com/p-ranav) | CLI argument parsing | FetchContent |
@@ -600,6 +602,7 @@ release runner.
 |---|---|---|---|
 | [AG Grid Community](https://www.ag-grid.com/javascript-data-grid/getting-started/) ^32.3.3 | [AG Grid Ltd.](https://www.ag-grid.com/) | Interactive grid for the experimental csvzall Browser web app | npm dependency under `src/viewer_wasm/web` |
 | [Vite](https://vite.dev/) ^6.0.0 | [Evan You](https://github.com/yyx990803) and contributors | Bundles csvzall Browser for local preview and GitHub Pages deployment | npm dev dependency under `src/viewer_wasm/web` |
+| [Playwright](https://playwright.dev/) | [Microsoft](https://github.com/microsoft/playwright) | Tests the browser viewer and captures screenshots | npm dev dependency under `src/viewer_wasm/web` |
 | [Emscripten](https://emscripten.org/) | [Emscripten contributors](https://github.com/emscripten-core/emscripten) | Builds the experimental browser CSV editor release asset | Local Emscripten SDK for development; GitHub Actions clones `emscripten-core/emsdk` for CI/release builds |
 
 ### Tests

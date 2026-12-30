@@ -35,18 +35,19 @@ export function extendEntryRowBlock(api, node, data, rowCount, blockSize, column
   // At a block boundary the datasource supplies the new entry on demand.
 }
 
-// AG Grid's built-in block debounce also delays the initial viewport. Schedule
-// at the datasource instead so only the first request for a new file bypasses it.
+// Debounce viewport movement, not block requests. An idle grid can reload
+// immediately after a save, even when the visible block is far from row zero.
 export function createPagedDatasource(readRows, isBlockCached) {
   let firstRequest = true;
   let closed = false;
   let pending = [];
   let timer;
 
-  function debounce() {
-    if (!pending.length) return;
+  function onVerticalScroll() {
+    if (closed) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
+      timer = undefined;
       const batch = pending;
       pending = [];
       for (const params of batch) {
@@ -61,11 +62,10 @@ export function createPagedDatasource(readRows, isBlockCached) {
       if (closed) return params.failCallback();
       const immediate = firstRequest && params.startRow === 0;
       firstRequest = false;
-      if (immediate) return readRows(params);
+      if (immediate || timer === undefined) return readRows(params);
       pending.push(params);
-      debounce();
     },
-    onVerticalScroll: debounce,
+    onVerticalScroll,
     destroy() {
       closed = true;
       clearTimeout(timer);
@@ -83,7 +83,8 @@ export function rowsToObjects(columns, rows, offset = 0, rowIds, changes) {
     row[sourceRowId] = rowIds ? rowIds[index] : offset + index;
     const change = changesById?.get(row[sourceRowId]);
     if (change?.inserted) row[insertedRow] = true;
-    if (change?.columns.length) row[editedColumns] = new Set(change.columns);
+    const edited = change?.columnIds ?? change?.columns;
+    if (edited?.length) row[editedColumns] = new Set(edited);
     return row;
   });
 }

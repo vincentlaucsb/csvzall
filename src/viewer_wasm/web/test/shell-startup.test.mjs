@@ -58,6 +58,7 @@ function countFixture(rowCount) {
   const node = { textContent: '' };
   const context = {
     recordCountNode: node, recovery: [], resultMode: false, viewGeneration: 0, rowCount: 0, rowRevision: 0, activeColumns: [],
+    indexTimer: undefined, sortRevision: 0, window: { clearTimeout }, scheduleIndex() {},
     document: { getElementById: () => ({}) }, gridApi: { applyColumnState() {} },
     pendingCellEdits: new Set(), pendingEntryCount: 0, requestAnimationFrame: fn => frames.push(fn),
     setDatasource(value) { context.datasource = value; },
@@ -65,7 +66,7 @@ function countFixture(rowCount) {
     rowsToObjects: () => [], makeEntryRow: () => ({}), setGridColumnDefs() {}, setDirty() {}, setStatus() {}, hostBridge: null,
   };
   const functions = factory.body.body.filter(n => n.type === 'FunctionDeclaration' &&
-    ['loadView', 'applySchema', 'updateRecordCount', 'displayedRowCount'].includes(n.id.name));
+    ['loadView', 'applySchema', 'applyColumns', 'publishIndex', 'updateRecordCount', 'displayedRowCount'].includes(n.id.name));
   runInNewContext(functions.map(n => source.slice(n.start, n.end)).join('\n'), context);
   const schema = { columns: ['id'], rowCount };
   context.loadView(schema, 'sample.csv', { deferInitialCount: true });
@@ -96,6 +97,23 @@ test('empty tables show their count immediately and an old frame cannot change a
   frames.shift()();
   frames.shift()();
   assert.equal(node.textContent, '');
+});
+
+test('an in-flight block from a replaced file cannot publish rows or its count', async () => {
+  const { context, node } = countFixture(2);
+  const { promise, resolve } = Promise.withResolvers();
+  context.request = () => promise;
+  const delivered = [];
+  const pending = context.datasource.getRows({
+    startRow: 0, endRow: 500, sortModel: [],
+    successCallback: () => delivered.push('rows'),
+    failCallback: () => delivered.push('discarded'),
+  });
+  context.loadView({ columns: ['new'], rowCount: 3 }, 'new.csv');
+  resolve({ totalRows: 2, offset: 0, rows: [['old']] });
+  await pending;
+  assert.deepEqual(delivered, ['discarded']);
+  assert.equal(node.textContent, '3 rows, 1 columns');
 });
 
 test('a query opened during startup keeps its result count and a failed first page shows the known CSV count', async () => {

@@ -162,8 +162,22 @@ jobs:
         working-directory: src/viewer_wasm/web
         run: |
           npm install
-          npm test
           npm run build
+          npm test
+
+      - name: Capture viewer screenshots
+        working-directory: src/viewer_wasm/web
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:ui
+
+      - name: Upload viewer screenshots and failure traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-screenshots
+          path: out/playwright/
+          if-no-files-found: ignore
 
       - name: Stage release artifact
         shell: bash

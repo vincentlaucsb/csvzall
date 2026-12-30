@@ -169,3 +169,30 @@ test('SQL result columns load on request and ignore stale query results', async 
   assert.deepEqual(f.field('chart-date-column').children.map(option => option.value), ['training_date', 'exercise', 'estimated_1rm']);
   assert.equal(f.requests.length, 0);
 });
+
+test('source exports preserve literal labels and generated SQL aliases stay distinct from result names', async () => {
+  const f = fixture({
+    schema: { file: 'data.csv', columns: ['Date', 'Column 3', 'Column 3'], sourceColumns: ['Date', 'Column 3'],
+      queryColumns: [{ name: 'Date', label: 'Date' }, { name: 'Column 3', label: 'Column 3' },
+        { name: 'Column 3_2', label: 'Column 3_2 (generated)', disabled: true }] },
+    fetchJson: async () => ({ charts: [] }),
+    loadQueryColumns: async () => ['Date', 'Column 3_2 (generated)'],
+  });
+  await f.form.open();
+  const select = f.field('chart-date-column');
+  assert.deepEqual(select.children.map(option => option.value), ['Date', 'Column 3']);
+  const table = f.field('chart-table-form');
+  const columnButtons = table.querySelectorAll('button');
+  const literal = columnButtons.find(button => button.textContent === 'Column 3');
+  const generated = columnButtons.find(button => button.textContent === 'Column 3_2 (generated)');
+  assert.equal(literal.value, 'Column 3');
+  assert.equal(literal.disabled, false);
+  assert.equal(generated.value, 'Column 3_2');
+  assert.equal(generated.disabled, true);
+
+  f.field('chart-sql').value = 'SELECT date, 1 AS "Column 3_2 (generated)" FROM data';
+  await f.fire(f.field('chart-load-query-columns'), 'click');
+  const result = select.children.find(option => option.value === 'Column 3_2 (generated)');
+  assert.equal(result.textContent, 'Column 3_2 (generated)');
+  assert.notEqual(result.disabled, true);
+});

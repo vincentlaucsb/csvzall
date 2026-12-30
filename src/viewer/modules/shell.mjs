@@ -81,10 +81,17 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   let resultMode = false;
   let activeName = '';
   let activeColumns = [];
+  let columnLabels = [];
+  let sqlColumns = [];
+  let generatedColumns = [];
+  let indexComplete = true;
+  let indexTimer;
+  let indexRequest;
   let csvOptions = null;
   let readingCsv = false;
   let rowCount = 0;
   let rowRevision = 0;
+  let sortRevision = 0;
   let waitingForInitialCount = false;
   let viewGeneration = 0;
   let datasource;
@@ -139,7 +146,10 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
 
   function queueMutation(type, payload, generation, notify) {
     const barrier = saveBarrier;
-    if (hostBridge?.isHostMode() && type !== 'reset') recovery.push({ type, ...payload });
+    if (hostBridge?.isHostMode() && type !== 'reset') {
+      const label = columnLabel(payload.column);
+      recovery.push({ type, ...payload, ...(label !== undefined && label !== payload.column ? { columnName: label } : {}) });
+    }
     return csvMutations.run(async () => {
       await barrier;
       if (!viewOpen || generation !== viewGeneration) throw new Error('The open CSV changed.');
@@ -178,7 +188,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   function updateRecordCount(nextRowCount = rowCount) {
     if (resultMode || waitingForInitialCount) return;
     recordCountNode.textContent =
-      `${nextRowCount.toLocaleString()} rows, ${activeColumns.length.toLocaleString()} columns`;
+      `${indexComplete ? '' : 'At least '}${nextRowCount.toLocaleString()} rows, ${activeColumns.length.toLocaleString()} columns`;
   }
 
   function refreshActionState() {
@@ -211,10 +221,34 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   }
 
   function applySchema(schema) {
-    activeColumns = schema.columns;
+    applyColumns(schema);
     csvOptions = schema.csvOptions ?? null;
     rowCount = schema.rowCount;
+    indexComplete = schema.indexComplete !== false;
     updateRecordCount();
+  }
+
+  function applyRowSchema(schema) {
+    const widened = schema.columns.length > activeColumns.length;
+    applySchema(schema);
+    if (widened) setGridColumnDefs(activeColumns, true);
+  }
+
+  function applyColumns(schema) {
+    activeColumns = schema.columnIds ?? schema.columns;
+    columnLabels = schema.columns;
+    sqlColumns = schema.sqlColumns ?? columnLabels;
+    generatedColumns = schema.generatedColumns ?? [];
+  }
+
+  function columnLabel(column) {
+    return columnLabels[activeColumns.indexOf(column)];
+  }
+
+  function displayColumnLabel(index) {
+    const name = columnLabels[index];
+    if (generatedColumns[index]) return `${name} (generated)`;
+    return name || '(Blank header)';
   }
 
   function activeSort() {
@@ -222,7 +256,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   }
 
   function displayedRowCount() {
-    return rowCount + Number(editable);
+    return rowCount + Number(!indexComplete || editable);
   }
 
   function markDataDirty(message = `Unsaved changes in ${activeName}.`) {
@@ -322,7 +356,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       scheduleExternal();
       scheduleAutoSave();
     },
-    onSortChanged() { pendingRowFocus = null; },
+    onSortChanged() { pendingRowFocus = null; sortRevision += 1; },
     onCellEditRequest(event) {
       const data = event.data;
       if (!editable || !viewOpen || typeof event.colDef.field !== 'string' ||
@@ -356,15 +390,68 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     event.preventDefault();
   }, { capture: true });
 
-  function setGridColumnDefs(columns) {
-    gridApi.setGridOption('columnDefs', columns.map((column) => ({
-      headerName: column,
+  function setGridColumnDefs(columns, growing = false) {
+    const displayed = growing ? currentGridColumns(gridApi, columns) : [];
+    const known = new Set(displayed);
+    const definitions = new Map(columns.map((column, index) => [column, {
+      headerName: displayColumnLabel(index),
+      headerClass: generatedColumns[index] ? 'csvzall-generated-header' : undefined,
+      colId: column,
       field: column,
       editable: canEditCell,
       resizable: true,
-      minWidth: 140,
-      flex: 1,
-    })));
+      minWidth: generatedColumns[index] ? 176 : 140,
+      initialFlex: 1,
+    }]));
+    const order = [...displayed, ...columns.filter(column => !known.has(column))];
+    gridApi.setGridOption('columnDefs', order.map(column => definitions.get(column)));
+  }
+
+  function publishIndex(state) {
+    const count = state.totalRows ?? state.rowCount;
+    if (count < rowCount || (indexComplete && state.indexComplete === false)) return;
+    const changed = count !== rowCount || indexComplete !== (state.indexComplete !== false);
+    rowCount = count;
+    indexComplete = state.indexComplete !== false;
+    if (state.columns?.length > activeColumns.length) {
+      applyColumns(state);
+      // Existing IDs and definitions preserve the focused cell and its editor.
+      setGridColumnDefs(activeColumns, true);
+      updateRecordCount();
+    } else if (changed) updateRecordCount();
+    return changed;
+  }
+
+  function advanceIndex(generation) {
+    if (indexRequest?.generation === generation) return indexRequest.promise;
+    const revision = rowRevision;
+    const pending = { generation };
+    pending.promise = request('advanceIndex').then(state => {
+      if (generation !== viewGeneration || revision !== rowRevision) return;
+      if (publishIndex(state)) gridApi.setRowCount(displayedRowCount(), indexComplete);
+    }).finally(() => {
+      if (indexRequest === pending) indexRequest = undefined;
+    });
+    indexRequest = pending;
+    return pending.promise;
+  }
+
+  function scheduleIndex() {
+    window.clearTimeout(indexTimer);
+    if (!viewOpen || indexComplete) return;
+    const generation = viewGeneration;
+    indexTimer = window.setTimeout(async () => {
+      if (generation !== viewGeneration || indexComplete) return;
+      if (saving || refreshingExternal || changingStructure || readingCsv) return scheduleIndex();
+      try {
+        await advanceIndex(generation);
+        if (generation === viewGeneration) scheduleIndex();
+      } catch (error) {
+        if (generation !== viewGeneration) return;
+        if (error?.conflict) externalChange({});
+        else setStatus(error instanceof Error ? error.message : 'Could not read more rows.');
+      }
+    }, 25);
   }
 
   function setDatasource({ getRows }) {
@@ -375,12 +462,14 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   }
 
   function refreshRows() {
+    rowRevision += 1;
     pendingRowFocus = null;
     if (typeof gridApi.purgeInfiniteCache === 'function') {
       gridApi.purgeInfiniteCache();
     } else if (typeof gridApi.refreshInfiniteCache === 'function') {
       gridApi.refreshInfiniteCache();
     }
+    scheduleIndex();
   }
 
   function selectedSourceRow() {
@@ -392,7 +481,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       return selected[0][sourceRowId];
     }
     if (Number.isInteger(focusedData?.[sourceRowId])) return focusedData[sourceRowId];
-    return rowCount;
+    return undefined;
   }
 
   function focusedColumnName() {
@@ -493,6 +582,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   }
 
   function loadView(schema, name, { deferInitialCount = false } = {}) {
+    window.clearTimeout(indexTimer);
     pendingRowFocus = null;
     pendingEntryCount = 0;
     viewOpen = true;
@@ -502,7 +592,8 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     document.getElementById('summary').textContent = '';
     editable = schema.editable !== false;
     document.getElementById('edit-toolbar').hidden = !editable;
-    waitingForInitialCount = deferInitialCount && schema.rowCount > 0;
+    waitingForInitialCount = (deferInitialCount || schema.indexComplete === false) && schema.rowCount > 0;
+    if (waitingForInitialCount && recordCountNode.textContent) recordCountNode.textContent = '';
     applySchema(schema);
     viewGeneration += 1;
     const generation = viewGeneration;
@@ -510,6 +601,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       if (generation !== viewGeneration || !waitingForInitialCount) return;
       waitingForInitialCount = false;
       updateRecordCount();
+      scheduleIndex();
     }
     gridApi.applyColumnState({ defaultState: { sort: null } });
     setGridColumnDefs(activeColumns);
@@ -519,6 +611,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
           const offset = params.startRow;
           const limit = Math.max(params.endRow - params.startRow, 1);
           const [sort] = params.sortModel;
+          const requestSortRevision = sortRevision;
           const payload = { offset, limit };
           if (sort) {
             Object.assign(payload, { sortColumn: sort.colId, sortDirection: sort.sort });
@@ -529,21 +622,25 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
             if (pendingCellEdits.size) await Promise.all([...pendingCellEdits]);
             if (generation !== viewGeneration) return params.failCallback();
             revision = rowRevision;
+            while (!indexComplete && (sort || (offset > 0 && rowCount < offset + limit))) {
+              await advanceIndex(generation);
+              if (generation !== viewGeneration || sortRevision !== requestSortRevision) return params.failCallback();
+            }
             page = await request('readRows', payload);
             if (pendingEntryCount > 0) await Promise.all([...pendingCellEdits]);
-            if (generation !== viewGeneration) return params.failCallback();
+            if (generation !== viewGeneration || sortRevision !== requestSortRevision) return params.failCallback();
           } while (revision !== rowRevision);
           if (sort && (!Array.isArray(page.rowIds) || page.rowIds.length !== page.rows.length ||
               !page.rowIds.every(Number.isInteger))) {
             throw new Error('Sorted rows could not be matched to the CSV.');
           }
-          const countChanged = rowCount !== page.totalRows;
-          rowCount = page.totalRows;
-          const rows = rowsToObjects(activeColumns, page.rows, page.offset, page.rowIds, page.changes);
-          if (editable && offset + rows.length === rowCount && rows.length < limit) {
+          publishIndex(page);
+          const rows = rowsToObjects(page.columnIds ?? activeColumns, page.rows, page.offset, page.rowIds, page.changes);
+          if (indexComplete && editable && offset + rows.length === rowCount && rows.length < limit) {
             rows.push(makeEntryRow(activeColumns));
           }
-          params.successCallback(rows, displayedRowCount());
+          params.successCallback(rows, indexComplete ? displayedRowCount() : undefined);
+          if (!indexComplete && !waitingForInitialCount) gridApi.setRowCount(displayedRowCount(), false);
           const focus = pendingRowFocus;
           if (focus && focus.index >= offset && focus.index < offset + page.rows.length) {
             requestAnimationFrame(() => {
@@ -558,8 +655,6 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
           if (waitingForInitialCount) {
             // Give the delivered rows a frame to paint before initializing locale formatting.
             requestAnimationFrame(() => requestAnimationFrame(showInitialCount));
-          } else if (countChanged) {
-            updateRecordCount();
           }
         } catch (error) {
           params.failCallback();
@@ -581,6 +676,10 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     viewOpen = false;
     rowCount = 0;
     activeColumns = [];
+    columnLabels = [];
+    sqlColumns = [];
+    generatedColumns = [];
+    window.clearTimeout(indexTimer);
     setDirty(false);
     refreshActionState();
     setStatus(`Opening ${name}...`);
@@ -670,7 +769,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     const values = activeColumns.map(() => '');
     try {
       const schema = await request('insertRow', append ? { values } : { row, values });
-      applySchema(schema);
+      applyRowSchema(schema);
       refreshRows();
       if (append) {
         pendingRowFocus = { index: schema.rowCount - 1 };
@@ -684,17 +783,18 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   }
 
   async function insertRowRelativeToSelection(offset) {
-    await insertRowAt(rowInsertionIndex(selectedSourceRow(), rowCount, offset));
+    const selected = selectedSourceRow();
+    await insertRowAt(selected === undefined ? undefined : rowInsertionIndex(selected, rowCount, offset));
   }
 
   async function deleteRowAt(row) {
-    if (row >= rowCount) {
+    if (!Number.isInteger(row) || row >= rowCount) {
       setStatus('Select a row to delete.');
       return;
     }
     try {
       const schema = await request('deleteRow', { row });
-      applySchema(schema);
+      applyRowSchema(schema);
       refreshRows();
       markDataDirty();
     } catch (error) {
@@ -766,7 +866,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       return;
     }
     pendingRenameColumn = column;
-    renameColumnName.value = column;
+    renameColumnName.value = columnLabel(column);
     clearRenameColumnError();
     renameColumnDialog.show(renameColumnName);
     renameColumnName.select();
@@ -833,7 +933,13 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
         return;
       }
       const feature = columnFeatures.find(item => item.id === event.id);
-      if (feature) { event.close(); feature.run(column); return; }
+      if (feature) {
+        const index = activeColumns.indexOf(column);
+        if (index < 0) return;
+        event.close();
+        feature.run(columnLabels[index], { sqlColumn: sqlColumns[index] });
+        return;
+      }
       if (event.id === 'rename-column' && typeof column === 'string') {
         showRenameColumnDialog(column);
       }
@@ -933,7 +1039,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       insertColumnName.focus();
       return;
     }
-    if (activeColumns.includes(name)) {
+    if (columnLabels.some((label, index) => label === name && !generatedColumns[index])) {
       showColumnError(`Column already exists: ${name}`);
       insertColumnName.focus();
       return;
@@ -958,11 +1064,11 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       renameColumnName.focus();
       return;
     }
-    if (name === pendingRenameColumn) {
+    if (name === columnLabel(pendingRenameColumn) && !generatedColumns[activeColumns.indexOf(pendingRenameColumn)]) {
       renameColumnDialog.close('rename');
       return;
     }
-    if (activeColumns.includes(name)) {
+    if (columnLabels.some((label, index) => label === name && !generatedColumns[index])) {
       showRenameColumnError(`Column already exists: ${name}`);
       renameColumnName.focus();
       return;
@@ -996,7 +1102,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     document.getElementById('csv-options-current').textContent =
       `Current dialect: delimiter ${JSON.stringify(csvOptions.delimiter)}, quote ${csvOptions.quote ? JSON.stringify(csvOptions.quote) : 'none'}. BOM: ${csvOptions.bom ? 'present' : 'absent'}.`;
     document.getElementById('csv-options-headers').textContent =
-      `${csvOptions.hasHeaders ? 'Headers' : 'Display labels'}: ${activeColumns.join(', ')}`;
+      `${csvOptions.hasHeaders ? 'Headers' : 'Display labels'}: ${columnLabels.map((_, index) => displayColumnLabel(index)).join(', ')}`;
     csvOptionsError.hidden = true;
     csvOptionsDialog.show(csvHasHeaders.disabled ? csvDelimiter : csvHasHeaders);
   });
@@ -1159,7 +1265,10 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
       await finishEditing();
       await csvMutations.settle().catch(() => {});
       const columnOrder = currentGridColumns(gridApi, activeColumns);
-      const edits = JSON.stringify({ file: activeName, columnOrder, edits: recovery }, null, 2);
+      const columns = activeColumns.map((id, index) => ({ id, name: columnLabels[index],
+        generated: generatedColumns[index] === true }));
+      const edits = JSON.stringify({ file: activeName, columnOrder,
+        ...(columns.some(column => column.id !== column.name) ? { columns } : {}), edits: recovery }, null, 2);
       requestRecovery(edits);
     })();
   });
@@ -1237,7 +1346,9 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
         persist: result => backend.persist(result, { name, hostBridge, downloadBytes }),
         onSaved() {
           if (savedResult.schema) {
-            const changed = JSON.stringify(activeColumns) !== JSON.stringify(savedResult.schema.columns) || savedResult.schema.csvOptions?.hasHeaders === false;
+            const { schema } = savedResult;
+            const changed = JSON.stringify([activeColumns, columnLabels, generatedColumns]) !==
+              JSON.stringify([schema.columnIds ?? schema.columns, schema.columns, schema.generatedColumns ?? []]);
             applySchema(savedResult.schema);
             if (changed) setGridColumnDefs(activeColumns);
           }
@@ -1321,7 +1432,17 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
   const removeBeforeUnload = installUnsavedChangesBeforeUnload({ get dirty() { return dirty; } });
   const shell = {
     backend, gridApi, gridElement, createGrid,
-    get schema() { return { file: activeName, columns: [...activeColumns], totalRows: rowCount, editable }; },
+    get schema() {
+      const sourceColumns = [...new Set(columnLabels.filter((name, index) => name && !generatedColumns[index]))];
+      const queryColumns = sqlColumns.map((name, index) => {
+        const generated = generatedColumns[index] === true;
+        const sourceName = columnLabels[index];
+        if (generated) return { name, label: `${name} (generated)`, disabled: true };
+        if (!sourceName) return { name, label: `${name} (blank header)`, disabled: true };
+        return { name, label: name, disabled: name !== sourceName };
+      });
+      return { file: activeName, columns: [...columnLabels], sourceColumns, queryColumns, totalRows: rowCount, indexComplete, editable };
+    },
     get dirty() { return dirty; },
     get saving() { return saving; },
     finishEditing: async () => { await finishEditing(); await csvMutations.settle(); },
@@ -1352,6 +1473,7 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
     destroy() {
       autoSave.dispose();
       window.clearTimeout(externalTimer);
+      window.clearTimeout(indexTimer);
       viewGeneration += 1;
       pendingRowFocus = null;
       for (const dispose of featureDisposers.reverse()) dispose();

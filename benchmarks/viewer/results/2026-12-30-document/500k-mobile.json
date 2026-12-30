@@ -1,0 +1,134 @@
+{
+  "target": "mobile",
+  "rows": 500000,
+  "bytes": 21166704,
+  "input": "eb84c6768d8b83eded6faad57ed313b442d7c860134e2fddb8273565cd75ba77",
+  "expected": {
+    "sparse": "a4f10b6db15fb3b33cbc3250c863dba995bc9339e54f35590d8f90349dca811f",
+    "structural": "99110f7e4e1044cecb4f75cfa0949de462931125c3ec507b0010f34b934c26c9"
+  },
+  "binaries": {
+    "before": "a9624332cbdcb140d873ddee789986b79ad5c7bdd67cc6e4f074ea34404a8fcc",
+    "after": "f31b8dc21ccf5a5814e9b8059c0acbf94d2c933848fd5dd200f1983943566a98"
+  },
+  "chromium": "158.0.8127.18",
+  "node": "v25.9.0",
+  "os": [
+    "win32",
+    "10.0.26300"
+  ],
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "viewport": {
+    "width": 412,
+    "height": 839
+  },
+  "memoryOnly": false,
+  "warmupPairs": 1,
+  "pairs": 4,
+  "results": [
+    {
+      "pair": 0,
+      "variant": "before",
+      "firstPaintMs": 225,
+      "progressive": true,
+      "indexedMs": 3591.6,
+      "maxFrameGapMs": 25,
+      "longFrames": 0,
+      "settleMs": 133.2,
+      "editMs": 79.6,
+      "saveMs": 174,
+      "structuralSaveMs": 1783
+    },
+    {
+      "pair": 0,
+      "variant": "after",
+      "firstPaintMs": 191.6,
+      "progressive": true,
+      "indexedMs": 3508.1,
+      "maxFrameGapMs": 22.6,
+      "longFrames": 0,
+      "settleMs": 99.9,
+      "editMs": 83.8,
+      "saveMs": 99.7,
+      "structuralSaveMs": 407.9
+    },
+    {
+      "pair": 1,
+      "variant": "after",
+      "firstPaintMs": 209.9,
+      "progressive": true,
+      "indexedMs": 3560.4,
+      "maxFrameGapMs": 25.1,
+      "longFrames": 0,
+      "settleMs": 100.4,
+      "editMs": 84.8,
+      "saveMs": 121.8,
+      "structuralSaveMs": 445.4
+    },
+    {
+      "pair": 1,
+      "variant": "before",
+      "firstPaintMs": 234.6,
+      "progressive": true,
+      "indexedMs": 3600.9,
+      "maxFrameGapMs": 22.8,
+      "longFrames": 0,
+      "settleMs": 132.9,
+      "editMs": 76.6,
+      "saveMs": 178.8,
+      "structuralSaveMs": 1800.5
+    },
+    {
+      "pair": 2,
+      "variant": "before",
+      "firstPaintMs": 229.7,
+      "progressive": true,
+      "indexedMs": 3595.8,
+      "maxFrameGapMs": 21.1,
+      "longFrames": 0,
+      "settleMs": 132.8,
+      "editMs": 81.1,
+      "saveMs": 187.3,
+      "structuralSaveMs": 1767.1
+    },
+    {
+      "pair": 2,
+      "variant": "after",
+      "firstPaintMs": 218.3,
+      "progressive": true,
+      "indexedMs": 3602.2,
+      "maxFrameGapMs": 19.2,
+      "longFrames": 0,
+      "settleMs": 99,
+      "editMs": 84.5,
+      "saveMs": 116.6,
+      "structuralSaveMs": 446.2
+    },
+    {
+      "pair": 3,
+      "variant": "after",
+      "firstPaintMs": 205.4,
+      "progressive": true,
+      "indexedMs": 3571.3,
+      "maxFrameGapMs": 22,
+      "longFrames": 0,
+      "settleMs": 100.1,
+      "editMs": 79.1,
+      "saveMs": 107.4,
+      "structuralSaveMs": 409.4
+    },
+    {
+      "pair": 3,
+      "variant": "before",
+      "firstPaintMs": 213.9,
+      "progressive": true,
+      "indexedMs": 3596.5,
+      "maxFrameGapMs": 23.9,
+      "longFrames": 0,
+      "settleMs": 150,
+      "editMs": 86.1,
+      "saveMs": 191,
+      "structuralSaveMs": 2053.4
+    }
+  ]
+}

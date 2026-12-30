@@ -69,9 +69,9 @@ int RunView(const std::string& input_path,
     if (json_editor) server = std::make_unique<ViewServer>(input_path, logger);
     else {
       auto data = CsvViewData::Open(input_path, options, logger, stats);
-      server = std::make_unique<ViewServer>(data, logger);
-      if (logger.info) logger.info("view: " + std::to_string(data.row_count()) + " row(s) loaded in " +
+      if (logger.info) logger.info("view: " + std::to_string(data.row_count()) + " initial row(s) loaded in " +
                                    std::string(data.mode_name()) + " mode from " + input_path);
+      server = std::make_unique<ViewServer>(std::move(data), logger);
     }
   } catch (const std::exception& ex) {
     if (logger.error) {

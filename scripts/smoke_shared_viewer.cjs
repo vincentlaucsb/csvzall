@@ -14,6 +14,12 @@ const { chromium } = process.env.CSVZALL_PLAYWRIGHT_MODULE ? require(process.env
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
+const header = (grid, name) => grid.locator('#grid').getByRole('columnheader', { name, exact: true });
+async function columnAttr(grid, name) {
+  const id = await header(grid, name).getAttribute('col-id');
+  assert.ok(id, `Missing ID for ${name}`);
+  return `[col-id=${JSON.stringify(id)}]`;
+}
 fs.mkdirSync(output, { recursive: true });
 const workspace = fs.mkdtempSync(path.join(output, 'session-'));
 const fixture = path.join(workspace, 'smoke-native.csv');
@@ -37,8 +43,8 @@ async function edit(page, cell, value) {
   await page.waitForFunction(()=>!document.getElementById('save').disabled);
 }
 async function editWhileSorted(page, value, useContextMenu = false) {
-  const titleHeader = page.locator('#grid .ag-header-cell[col-id="title"]');
-  const firstTitle = page.locator('#grid .ag-row[row-index="0"] .ag-cell[col-id="title"]');
+  const titleHeader = header(page, 'title');
+  const firstTitle = page.locator(`#grid .ag-row[row-index="0"] .ag-cell${await columnAttr(page, 'title')}`);
   assert.equal(await titleHeader.locator('.ag-sort-none-icon').isVisible(), true);
   await titleHeader.click();
   await titleHeader.click();
@@ -67,10 +73,10 @@ async function editWhileSorted(page, value, useContextMenu = false) {
   await page.locator('#grid .ag-cell-inline-editing input').fill('aardvark');
   await page.keyboard.press('Shift+Tab');
   await page.locator('#status').filter({ hasText: 'Unsaved changes' }).waitFor();
-  await page.locator('#grid .ag-cell-inline-editing[col-id="id"] input').fill('22');
+  await page.locator(`#grid .ag-cell-inline-editing${await columnAttr(page, 'id')} input`).fill('22');
   await page.keyboard.press('Enter');
   await firstTitle.and(page.locator('.csvzall-edited-cell')).filter({ hasText: 'aardvark' }).waitFor();
-  const secondTitle = page.locator('#grid .ag-row[row-index="1"] .ag-cell[col-id="title"]');
+  const secondTitle = page.locator(`#grid .ag-row[row-index="1"] .ag-cell${await columnAttr(page, 'title')}`);
   assert.equal(await secondTitle.innerText(), 'hello');
   await edit(page, secondTitle, value);
 
@@ -78,12 +84,12 @@ async function editWhileSorted(page, value, useContextMenu = false) {
   else await page.locator('#insert-menu').click();
   await page.getByRole('menuitem', { name: 'Add row' }).click();
   const newRow = page.locator('#grid .ag-row.csvzall-inserted-row[row-index="2"]');
-  await newRow.locator('.ag-cell.ag-cell-focus[col-id="id"]').waitFor();
+  await newRow.locator(`.ag-cell.ag-cell-focus${await columnAttr(page, 'id')}`).waitFor();
   await page.keyboard.type('3');
   await page.keyboard.press('Enter');
-  await newRow.locator('.csvzall-edited-cell[col-id="id"]').filter({ hasText: '3' }).waitFor();
-  await edit(page, newRow.locator('.ag-cell[col-id="title"]'), 'zenith');
-  await newRow.locator('.csvzall-edited-cell[col-id="title"]').filter({ hasText: 'zenith' }).waitFor();
+  await newRow.locator(`.csvzall-edited-cell${await columnAttr(page, 'id')}`).filter({ hasText: '3' }).waitFor();
+  await edit(page, newRow.locator(`.ag-cell${await columnAttr(page, 'title')}`), 'zenith');
+  await newRow.locator(`.csvzall-edited-cell${await columnAttr(page, 'title')}`).filter({ hasText: 'zenith' }).waitFor();
   assert.equal(await firstTitle.innerText(), 'aardvark');
 
   let releaseAppend;
@@ -97,23 +103,23 @@ async function editWhileSorted(page, value, useContextMenu = false) {
   const entry = page.locator('#grid .csvzall-entry-row[row-index="3"]');
   const added = page.locator('#grid .csvzall-inserted-row[row-index="3"]');
   try {
-    await entry.locator('.ag-cell[col-id="title"]').dblclick();
+    await entry.locator(`.ag-cell${await columnAttr(page, 'title')}`).dblclick();
     await entry.locator('input').fill('0');
     await page.keyboard.press('Shift+Tab');
-    const firstEditor = page.locator('#grid .ag-row[row-index="3"] .ag-cell-inline-editing[col-id="id"] input');
+    const firstEditor = page.locator(`#grid .ag-row[row-index="3"] .ag-cell-inline-editing${await columnAttr(page, 'id')} input`);
     await firstEditor.fill('4');
     await page.keyboard.press('Enter');
   } finally {
     releaseAppend?.();
   }
-  await added.locator('.ag-cell[col-id="id"]').filter({ hasText: '4' }).waitFor();
-  assert.equal(await added.locator('.ag-cell[col-id="title"]').innerText(), '0');
+  await added.locator(`.ag-cell${await columnAttr(page, 'id')}`).filter({ hasText: '4' }).waitFor();
+  assert.equal(await added.locator(`.ag-cell${await columnAttr(page, 'title')}`).innerText(), '0');
   await page.locator('#grid .csvzall-entry-row[row-index="4"]').getByText('Add row…').waitFor();
   assert.match(await page.locator('#record-count').innerText(), /^4 rows/);
 }
 
 async function checkSavedSort(page) {
-  const firstTitle = page.locator('#grid .ag-row[row-index="0"] .ag-cell[col-id="title"]');
+  const firstTitle = page.locator(`#grid .ag-row[row-index="0"] .ag-cell${await columnAttr(page, 'title')}`);
   await firstTitle.filter({ hasText: 'zenith' }).waitFor();
   assert.equal(await page.locator('#grid .csvzall-edited-cell, #grid .csvzall-inserted-row').count(), 0);
   await page.locator('#grid .csvzall-entry-row[row-index="4"]').getByText('Add row…').waitFor();
@@ -125,16 +131,16 @@ async function checkAppendAcrossPages(page) {
     name: 'paged.csv', mimeType: 'text/csv', buffer: Buffer.from(`id,title\n${rows.join('\n')}\n`),
   });
   await page.locator('#record-count').filter({ hasText: '515 rows' }).waitFor();
-  await page.locator('#grid .ag-header-cell[col-id="id"]').click();
+  await header(page, 'id').click();
   await page.locator('#insert-menu').click();
   await page.getByRole('menuitem', { name: 'Add row' }).click();
-  await page.locator('#grid .ag-row.csvzall-inserted-row[row-index="515"] .ag-cell.ag-cell-focus[col-id="id"]').waitFor();
+  await page.locator(`#grid .ag-row.csvzall-inserted-row[row-index="515"] .ag-cell.ag-cell-focus${await columnAttr(page, 'id')}`).waitFor();
   await page.locator('#reset').click();
   await page.locator('#record-count').filter({ hasText: '515 rows' }).waitFor();
 }
 
 async function checkPendingEdit(page) {
-  const target = page.locator('#grid .ag-row[row-index="0"] .ag-cell[col-id="title"]');
+  const target = page.locator(`#grid .ag-row[row-index="0"] .ag-cell${await columnAttr(page, 'title')}`);
   let releaseEdit;
   const holdEdit = new Promise(resolve => { releaseEdit = resolve; });
   await page.route('**/api/edit-cell', async route => {
@@ -171,7 +177,7 @@ async function checkRejectedAppend(page) {
   const entry = page.locator('#grid .csvzall-entry-row[row-index="2"]');
   try {
     const dispatched = page.waitForRequest('**/api/insert-row');
-    await edit(page, entry.locator('.ag-cell[col-id="id"]'), '3');
+    await edit(page, entry.locator(`.ag-cell${await columnAttr(page, 'id')}`), '3');
     await dispatched;
     await page.locator('#save').click();
     await page.locator('body[inert]').waitFor();
@@ -189,9 +195,9 @@ async function checkRejectedAppend(page) {
 }
 
 async function clearSortAndInsert(page, firstValue) {
-  await page.locator('#grid .ag-header-cell[col-id="title"]').click({ button: 'right' });
+  await header(page, 'title').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Clear sort' }).click();
-  await page.locator('#grid .ag-row[row-index="0"] .ag-cell[col-id="title"]').filter({ hasText: firstValue }).waitFor();
+  await page.locator(`#grid .ag-row[row-index="0"] .ag-cell${await columnAttr(page, 'title')}`).filter({ hasText: firstValue }).waitFor();
   await page.locator('#insert-menu').click();
   await page.getByText('Row after', { exact: true }).click();
   await page.locator('#record-count').filter({ hasText: '5 rows' }).waitFor();
@@ -225,7 +231,7 @@ async function checkEditorDialogs(page) {
     await page.getByRole('menuitem', { name: 'Column After', exact: true }).click();
   });
   await checkDialogDismissal(page, '#rename-column-dialog', async () => {
-    await page.locator('#grid .ag-header-cell[col-id="title"]').click({ button: 'right' });
+    await header(page, 'title').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Rename Column', exact: true }).click();
   });
   assert.equal(await page.locator('#save').isDisabled(), true);
@@ -237,7 +243,7 @@ async function checkChartDialogs(page) {
     await openCharts();
     await page.waitForFunction(() => document.activeElement?.id === 'chart-date-column');
   });
-  const firstTitle = page.locator('#grid .ag-row[row-index="0"] [col-id="title"]');
+  const firstTitle = page.locator(`#grid .ag-row[row-index="0"] ${await columnAttr(page, 'title')}`);
   await edit(page, firstTitle, 'discard this draft');
   await openCharts();
   await page.locator('#discard-chart-dirty').click();
@@ -251,7 +257,7 @@ async function checkChartDialogs(page) {
 }
 
 async function checkConflictAndProgressDialogs(page) {
-  const firstTitle = page.locator('#grid .ag-row[row-index="0"] [col-id="title"]');
+  const firstTitle = page.locator(`#grid .ag-row[row-index="0"] ${await columnAttr(page, 'title')}`);
   await edit(page, firstTitle, 'keep this conflicting draft');
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -280,13 +286,13 @@ async function commonActions(page) {
   await page.waitForFunction(()=>document.getElementById('record-count').textContent.startsWith('3 rows'));
   await page.locator('#reset').click();
   await page.waitForFunction(()=>document.getElementById('record-count').textContent.startsWith('2 rows'));
-  await page.locator('#grid .ag-header-cell[col-id="title"]').click({button:'right'});
+  await header(page, 'title').click({button:'right'});
   await page.getByText('Rename Column',{exact:true}).click();
   await page.locator('#rename-column-name').fill('description');
   await page.locator('#rename-column-form button[type=submit]').click();
-  await page.locator('#grid .ag-header-cell[col-id="description"]').waitFor();
+  await header(page, 'description').waitFor();
   await page.locator('#reset').click();
-  await page.locator('#grid .ag-header-cell[col-id="title"]').waitFor();
+  await header(page, 'title').waitFor();
   await page.waitForTimeout(200);
 }
 (async()=>{
@@ -302,7 +308,7 @@ async function commonActions(page) {
   await page.locator('#grid .ag-cell').filter({hasText:'hello'}).waitFor();
   assert.equal(await page.locator('#open-sql-query,#add-chart').count(),0);
   await checkEditorDialogs(page);
-  const firstWasmTitle = page.locator('#grid .ag-row[row-index="0"] [col-id="title"]');
+  const firstWasmTitle = page.locator(`#grid .ag-row[row-index="0"] ${await columnAttr(page, 'title')}`);
   await edit(page, firstWasmTitle, 'keep this draft');
   await checkDialogDismissal(page, '#discard-edits-dialog', () =>
     page.locator('#file-input').setInputFiles({ name: 'different.csv', mimeType: 'text/csv', buffer: Buffer.from(source) }));
@@ -327,12 +333,12 @@ async function commonActions(page) {
   const hosted = page.frameLocator('#viewer');
   await hosted.locator('#grid .ag-cell').filter({hasText:'Ada'}).waitFor();
   assert.equal(await hosted.locator('#file-tools').isVisible(),false);
-  const hostedNameHeader = hosted.locator('#grid .ag-header-cell[col-id="name"]');
+  const hostedNameHeader = header(hosted, 'name');
   await hostedNameHeader.click();
   await hostedNameHeader.click();
-  const hostedFirstName = hosted.locator('#grid .ag-row[row-index="0"] .ag-cell[col-id="name"]');
+  const hostedFirstName = hosted.locator(`#grid .ag-row[row-index="0"] .ag-cell${await columnAttr(hosted, 'name')}`);
   await hostedFirstName.filter({ hasText: 'Grace' }).waitFor();
-  await hosted.locator('#grid .ag-row[row-index="1"] .ag-cell[col-id="name"]').dblclick();
+  await hosted.locator(`#grid .ag-row[row-index="1"] .ag-cell${await columnAttr(hosted, 'name')}`).dblclick();
   const editor = hosted.locator('#grid .ag-cell-inline-editing input');
   await editor.fill('Hosted updated');
   const gridBefore = await hosted.locator('#grid').boundingBox();
@@ -364,7 +370,7 @@ async function commonActions(page) {
   await page.locator('#saved').filter({hasText:'Last save:'}).waitFor();
   assert.match(await page.evaluate(()=>new TextDecoder().decode(window.csvzallHostHarness.savedBytes())),/Hosted updated/);
   await hosted.locator('#save:disabled').waitFor();
-  await hosted.locator('#grid .ag-row[row-index="1"] .ag-cell[col-id="name"]').filter({hasText:'Hosted updated'}).waitFor();
+  await hosted.locator(`#grid .ag-row[row-index="1"] .ag-cell${await columnAttr(hosted, 'name')}`).filter({hasText:'Hosted updated'}).waitFor();
   assert.equal(await hosted.locator('#grid .csvzall-edited-cell').count(), 0);
   await page.screenshot({path:path.join(output,'hosted-mobile-shell.png')});
   console.log('Hosted WASM: early file queue, mobile layout, live theme with active editor, stable grid size, acknowledged save passed');
@@ -400,8 +406,8 @@ async function commonActions(page) {
   await page.screenshot({path:path.join(output,'native-shell.png')});
   assert.equal(await page.locator('#grid').evaluate(el=>getComputedStyle(el).getPropertyValue('--ag-selected-row-background-color')),wasmSelected);
   console.log('Native: shared editing/reset/rename, SQL over unsaved edits, atomic save, optional chart form passed');
-  const firstHeader=await page.locator('#grid .ag-header-cell[col-id="id"]').boundingBox();
-  const lastHeader=await page.locator('#grid .ag-header-cell[col-id="title"]').boundingBox();
+  const firstHeader=await header(page, 'id').boundingBox();
+  const lastHeader=await header(page, 'title').boundingBox();
   await page.mouse.move(firstHeader.x+firstHeader.width/2,firstHeader.y+firstHeader.height/2);
   await page.mouse.down();await page.mouse.move(lastHeader.x+lastHeader.width-20,lastHeader.y+lastHeader.height/2,{steps:20});await page.mouse.up();
   await page.waitForFunction(()=>!document.getElementById('save').disabled);
@@ -412,14 +418,14 @@ async function commonActions(page) {
   await page.locator('#grid .ag-cell').filter({hasText:'hello'}).waitFor();
   assert.equal(await page.locator('#edit-toolbar').isVisible(),false);
   assert.equal(await page.locator('#grid .csvzall-entry-row').count(), 0);
-  const readOnlyTitle = page.locator('#grid .ag-header-cell[col-id="title"]');
+  const readOnlyTitle = header(page, 'title');
   await readOnlyTitle.click();
   await readOnlyTitle.click();
   await readOnlyTitle.click({button:'right'});
   await page.getByText('Query column',{exact:true}).waitFor();
   assert.equal(await page.getByText('Rename Column',{exact:true}).count(),0);
   await page.getByRole('menuitem', { name: 'Clear sort' }).click();
-  await page.locator('#grid .ag-row[row-index="0"] .ag-cell[col-id="title"]').filter({ hasText: 'hello' }).waitFor();
+  await page.locator(`#grid .ag-row[row-index="0"] .ag-cell${await columnAttr(page, 'title')}`).filter({ hasText: 'hello' }).waitFor();
   console.log('Native read-only: edit controls absent; query-only column menu passed');
   await page.goto(await nativeUrl(true));
   await page.locator('#grid .ag-cell').filter({hasText:'hello'}).waitFor();

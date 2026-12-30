@@ -10,11 +10,13 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 namespace csvzall::pipeline::commands::view_internal {
 namespace {
@@ -69,19 +71,16 @@ void ValidateReadOnlyQuery(SQLite::Database& db, const std::string& sql) {
   if (tail_rc != SQLITE_OK || extra) throw std::runtime_error("SQL preview accepts one statement at a time.");
 }
 
-std::vector<sqlite::SqliteColumnAffinity> InferAffinitiesFromRows(
-    const std::vector<std::string>& headers,
-    const std::vector<std::vector<std::string>>& rows) {
-  std::vector<AffinityStats> stats(headers.size());
-  for (const auto& row : rows) {
-    const auto n = std::min(headers.size(), row.size());
-    for (std::size_t i = 0; i < n; ++i) {
-      ObserveType(stats[i], csv::internals::data_type(row[i]));
+std::vector<sqlite::SqliteColumnAffinity> InferAffinitiesFromRows(const CsvViewData& data) {
+  std::vector<AffinityStats> stats(data.headers().size());
+  data.visit_rows(0, data.row_count(), [&](std::uint64_t, std::span<const std::string_view> row) {
+    for (std::size_t i = 0; i < row.size(); ++i) {
+      if (!stats[i].needs_text) ObserveType(stats[i], csv::internals::data_type(row[i]));
     }
-  }
+  });
 
   std::vector<sqlite::SqliteColumnAffinity> affinities;
-  affinities.reserve(headers.size());
+  affinities.reserve(stats.size());
   for (const auto& column_stats : stats) {
     affinities.push_back(column_stats.saw_numeric && !column_stats.needs_text
                              ? sqlite::SqliteColumnAffinity::Numeric
@@ -118,20 +117,27 @@ std::string BuildInsertSql(std::size_t column_count) {
 }
 
 void LoadViewerDataIntoSqlite(SQLite::Database& db, const CsvViewData& data) {
-  const auto rows = data.read_rows(0, data.row_count());
-  const auto& headers = data.headers();
-  const auto affinities = InferAffinitiesFromRows(headers, rows);
+  const auto headers = ViewerSqlColumns(data);
+  const auto affinities = InferAffinitiesFromRows(data);
   db.exec("PRAGMA journal_mode = OFF");
   db.exec(BuildCreateTableSql(headers, affinities));
 
   SQLite::Statement insert(db, BuildInsertSql(headers.size()));
   SQLite::Transaction transaction(db);
-  for (const auto& row : rows) {
-    for (std::size_t i = 0; i < headers.size(); ++i) {
-      insert.bind(static_cast<int>(i + 1), i < row.size() ? row[i] : std::string{});
+  data.visit_rows(0, data.row_count(), [&](std::uint64_t, std::span<const std::string_view> row) {
+    for (std::size_t i = 0; i < row.size(); ++i) {
+      const auto value = row[i];
+      if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::length_error("CSV field exceeds SQLite's text length limit");
+      }
+      insert.bind(static_cast<int>(i + 1), value.empty() ? "" : value.data(),
+                  static_cast<int>(value.size()));
     }
     insert.exec();
     insert.reset();
+  });
+  if (data.source_changed()) {
+    throw std::runtime_error("CSV changed while loading the SQL preview. Reload the file and try again.");
   }
   transaction.commit();
 }
@@ -142,7 +148,30 @@ std::string DefaultViewerSqlQuery() {
   return "SELECT *\nFROM " + std::string(kViewerSqlTableName) + "\nLIMIT 100;";
 }
 
-std::string BuildSqlQueryResultJson(const CsvViewData& data, std::string_view sql) {
+std::vector<std::string> ViewerSqlColumns(const CsvViewData& data) {
+  const auto lowercase = [](std::string name) {
+    std::ranges::transform(name, name.begin(), [](char c) {
+      return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return name;
+  };
+  const auto& names = data.headers();
+  std::unordered_set<std::string> reserved;
+  for (const auto& name : names) if (!name.empty()) reserved.insert(lowercase(name));
+  std::unordered_set<std::string> used;
+  auto aliases = names;
+  for (std::size_t i = 0; i < aliases.size(); ++i) {
+    auto& alias = aliases[i];
+    if (!alias.empty() && used.insert(lowercase(alias)).second) continue;
+    alias = "column_" + std::to_string(i + 1);
+    while (reserved.contains(lowercase(alias)) || used.contains(lowercase(alias))) alias += '_';
+    used.insert(lowercase(alias));
+  }
+  return aliases;
+}
+
+std::string BuildSqlQueryResultJson(CsvViewData& data, std::string_view sql) {
+  data.finish_index();
   auto query_text = common::Trim(std::string(sql));
   if (query_text.empty()) {
     query_text = "SELECT * FROM " + std::string(kViewerSqlTableName);

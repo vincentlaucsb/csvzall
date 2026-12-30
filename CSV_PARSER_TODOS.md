@@ -3,6 +3,15 @@
 Notes collected while integrating csv-parser with csvzall. This is a scratchpad
 for csv-parser follow-ups, not a committed roadmap.
 
+## Document viewer integration
+
+- Expose original sort values and sparse change metadata by logical row and
+  column on `Document`. The viewer currently retains original edited cells
+  and draft positions to keep sorting and edit highlights stable until save.
+- Expose the original record separator and support output dialect, header
+  and column-order overrides for `write_and_open()`. These conversions
+  currently require a separate streaming export in the viewer.
+
 ## ETL type inference
 
 - `csv::csv_data_types()` is useful as the general-purpose helper for common

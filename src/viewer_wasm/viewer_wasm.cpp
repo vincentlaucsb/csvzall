@@ -2,20 +2,39 @@
 
 #include <csv.hpp>
 #include <emscripten/bind.h>
+#include <emscripten/em_js.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+// Read each field's address and length while its source page is alive. Only
+// the resulting JS strings leave this call, including embedded NULs and BOMs.
+EM_JS_DEPS(csvzall_page, "$Emval");
+EM_JS(void, AppendJsRow, (emscripten::EM_VAL rows, emscripten::EM_VAL decoder,
+                          unsigned row, const std::uint32_t* spans, unsigned width), {
+  const output = new Array(width);
+  const utf8 = Emval.toValue(decoder);
+  let index = spans >>> 2;
+  for (let column = 0; column < width; ++column) {
+    const start = HEAPU32[index++];
+    const length = HEAPU32[index++];
+    output[column] = length ? utf8.decode(HEAPU8.subarray(start, start + length)) : "";
+  }
+  Emval.toValue(rows)[row] = output;
+});
+
 namespace {
 
-using CsvRow = std::vector<std::string>;
-using CsvRows = std::vector<CsvRow>;
 using CsvViewData = csvzall::viewer::CsvViewData;
+using emscripten::val;
 
 csv::CSVFormat DefaultViewerFormat() {
   csv::CSVFormat format;
@@ -24,15 +43,15 @@ csv::CSVFormat DefaultViewerFormat() {
 }
 
 std::uint64_t ToRowIndex(const double value) {
-  if (!std::isfinite(value) || value < 0 ||
-      value > static_cast<double>(std::numeric_limits<std::uint64_t>::max())) {
+  const auto upper_bound = std::ldexp(1.0, std::numeric_limits<std::size_t>::digits);
+  if (!std::isfinite(value) || value < 0 || value >= upper_bound || std::trunc(value) != value) {
     throw std::runtime_error("row index out of bounds");
   }
   return static_cast<std::uint64_t>(value);
 }
 
-CsvViewData OpenCsvViewData(const std::string& path) {
-  return CsvViewData::Open(path, DefaultViewerFormat());
+CsvViewData* OpenCsvViewData(const std::string& path) {
+  return new CsvViewData(CsvViewData::Open(path, DefaultViewerFormat()));
 }
 
 double RowCount(const CsvViewData& data) {
@@ -69,47 +88,95 @@ void ReadCsvOptions(CsvViewData& data, const std::string& delimiter,
   data.read_csv_options(delimiter, quote, has_headers);
 }
 
-std::vector<std::string> Headers(const CsvViewData& data) {
-  return data.headers();
+val Headers(const CsvViewData& data) {
+  return val::array(data.headers());
 }
 
-CsvRows ReadRows(const CsvViewData& data, const double offset, const double limit) {
-  return data.read_rows(ToRowIndex(offset), ToRowIndex(limit));
+emscripten::val ColumnIds(const CsvViewData& data) {
+  return emscripten::val::array(data.column_ids());
 }
 
-template <typename RowId>
-emscripten::val ReadChanges(const CsvViewData& data, std::uint64_t count, RowId row_id_at) {
-  auto changes = emscripten::val::array();
-  unsigned slot = 0;
-  for (std::uint64_t i = 0; i < count; ++i) {
-    const auto row_id = row_id_at(i);
-    const auto row = data.row_changes(row_id);
-    if (!row.inserted && row.columns.empty()) continue;
-    auto change = emscripten::val::object();
-    change.set("rowId", static_cast<double>(row_id));
-    change.set("inserted", row.inserted);
-    change.set("columns", emscripten::val::array(row.columns));
-    changes.set(slot++, change);
+emscripten::val GeneratedColumns(const CsvViewData& data) {
+  auto values = emscripten::val::array();
+  const auto& generated = data.generated_columns();
+  for (unsigned i = 0; i < generated.size(); ++i) values.set(i, generated[i]);
+  return values;
+}
+
+class JsPage {
+ public:
+  JsPage() : rows_(val::array()), decoder_(MakeDecoder()) {}
+
+  void AddRow(std::span<const std::string_view> cells) {
+    static_assert(sizeof(std::uintptr_t) == sizeof(std::uint32_t));
+    spans_.resize(2 * cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+      spans_[2 * i] = reinterpret_cast<std::uintptr_t>(cells[i].data());
+      spans_[2 * i + 1] = cells[i].size();
+    }
+    AppendJsRow(rows_.as_handle(), decoder_.as_handle(), next_row_++, spans_.data(), cells.size());
   }
+
+  const val& rows() const { return rows_; }
+
+ private:
+  static val MakeDecoder() {
+    auto options = val::object();
+    options.set("ignoreBOM", true);
+    return val::global("TextDecoder").new_(std::string("utf-8"), options);
+  }
+
+  val rows_;
+  val decoder_;
+  std::vector<std::uint32_t> spans_;
+  unsigned next_row_ = 0;
+};
+
+val ReadRows(const CsvViewData& data, double offset, double limit) {
+  JsPage page;
+  data.visit_rows(ToRowIndex(offset), ToRowIndex(limit),
+                  [&](auto, auto cells) { page.AddRow(cells); });
+  return page.rows();
+}
+
+void AppendRowChange(const CsvViewData& data, std::uint64_t row_id, val& changes, unsigned& slot) {
+  const auto row = data.row_changes(row_id);
+  if (!row.inserted && row.columns.empty()) return;
+  auto change = val::object();
+  change.set("rowId", static_cast<double>(row_id));
+  change.set("inserted", row.inserted);
+  change.set("columns", val::array(row.columns));
+  change.set("columnIds", val::array(row.column_ids));
+  changes.set(slot++, change);
+}
+
+val ReadRowChanges(const CsvViewData& data, double offset, double count) {
+  const auto start = ToRowIndex(offset);
+  const auto end = start + ToRowIndex(count);
+  auto changes = val::array();
+  unsigned slot = 0;
+  for (auto row_id = start; row_id < end; ++row_id) AppendRowChange(data, row_id, changes, slot);
   return changes;
 }
 
-emscripten::val ReadRowChanges(const CsvViewData& data, double offset, double count) {
-  const auto start = ToRowIndex(offset);
-  return ReadChanges(data, ToRowIndex(count), [start](auto i) { return start + i; });
-}
-
-struct SortedRows {
-  std::vector<double> row_ids;
-  CsvRows rows;
-  emscripten::val changes;
-};
-
-SortedRows ReadSortedRows(const CsvViewData& data, const double offset, const double limit,
-                          const std::string& column, bool descending) {
-  auto page = data.read_sorted_rows(ToRowIndex(offset), ToRowIndex(limit), column, descending);
-  auto changes = ReadChanges(data, page.row_ids.size(), [&](auto i) { return page.row_ids[i]; });
-  return {{page.row_ids.begin(), page.row_ids.end()}, std::move(page.rows), std::move(changes)};
+val ReadSortedRows(CsvViewData& data, double offset, double limit,
+                   const std::string& column, bool descending) {
+  JsPage page;
+  auto row_ids = val::array();
+  auto changes = val::array();
+  unsigned row = 0;
+  unsigned change = 0;
+  data.visit_sorted_rows(ToRowIndex(offset), ToRowIndex(limit), column, descending,
+      [&](auto row_id, auto cells) {
+        page.AddRow(cells);
+        row_ids.set(row++, static_cast<double>(row_id));
+        AppendRowChange(data, row_id, changes, change);
+      });
+  auto result = val::object();
+  result.set("rowIds", row_ids);
+  result.set("rows", page.rows());
+  result.set("changes", changes);
+  return result;
 }
 
 bool EditCell(CsvViewData& data,
@@ -123,7 +190,7 @@ void DeleteRow(CsvViewData& data, const double row) {
   data.delete_row(ToRowIndex(row));
 }
 
-void InsertRow(CsvViewData& data, const double row, const CsvRow& values) {
+void InsertRow(CsvViewData& data, const double row, const std::vector<std::string>& values) {
   data.insert_row(ToRowIndex(row), values);
 }
 
@@ -150,16 +217,9 @@ void SaveWithColumns(CsvViewData& data, const std::vector<std::string>& columns)
 
 EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
   emscripten::register_vector<std::string>("StringList");
-  emscripten::register_vector<CsvRow>("CsvRow");
-  emscripten::register_vector<CsvRows>("CsvRows");
-  emscripten::register_vector<double>("RowIds");
-  emscripten::value_object<SortedRows>("SortedRows")
-      .field("rowIds", &SortedRows::row_ids)
-      .field("rows", &SortedRows::rows)
-      .field("changes", &SortedRows::changes);
 
   emscripten::class_<CsvViewData>("CsvViewData")
-      .class_function("open", &OpenCsvViewData)
+      .class_function("open", &OpenCsvViewData, emscripten::return_value_policy::take_ownership())
       .function("modeName", &ModeName)
       .function("inputPath", &InputPath)
       .function("fileName", &FileName)
@@ -172,6 +232,10 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .function("setCsvOptions", &SetCsvOptions)
       .function("readCsvOptions", &ReadCsvOptions)
       .function("rowCount", &RowCount)
+      .function("indexComplete", &CsvViewData::index_complete)
+      .function("advanceIndex", &CsvViewData::advance_index)
+      .function("columnIds", &ColumnIds)
+      .function("generatedColumns", &GeneratedColumns)
       .function("fileSize", &FileSize)
       .function("readRows", &ReadRows)
       .function("readRowChanges", &ReadRowChanges)
@@ -179,6 +243,7 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .function("editCell", &EditCell)
       .function("deleteRow", &DeleteRow)
       .function("insertRow", &InsertRow)
+      .function("appendRow", &CsvViewData::append_row)
       .function("swapRows", &SwapRows)
       .function("insertColumn", &InsertColumn)
       .function("renameColumn", &CsvViewData::rename_column)
@@ -186,6 +251,7 @@ EMSCRIPTEN_BINDINGS(csvzall_viewer_wasm) {
       .function("reset", &CsvViewData::reset)
       .function("writeSaveFile", &CsvViewData::write_save_file)
       .function("commitSaveFile", &CsvViewData::commit_save_file)
+      .function("discardSaveFile", &CsvViewData::discard_save_file)
       .function("save", &Save)
       .function("saveWithColumns", &SaveWithColumns);
 }
