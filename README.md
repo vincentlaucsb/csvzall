@@ -557,6 +557,8 @@ They also force pinned in-tree dependency sources for simdjson, nlohmann/json,
 and svgplot instead of using system packages that happen to be installed on the
 release runner.
 
+See the [benchmark directory](benchmarks/README.md) for reproducible viewer comparisons and historical results.
+
 ## Dependencies
 
 ### Core runtime
