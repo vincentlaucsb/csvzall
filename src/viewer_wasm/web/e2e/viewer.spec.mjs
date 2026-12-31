@@ -1,6 +1,24 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('hosted grids use upright text for data and named headers', async ({ page, baseURL, colorScheme }) => {
+  // A host theme switches the grid from auto-dark to the Alpine base class.
+  await page.setContent(`<iframe src="${baseURL}" width="960" height="600"></iframe>`);
+  const viewer = page.frameLocator('iframe');
+  await page.locator('iframe').evaluate((frame, mode) => {
+    frame.contentWindow.postMessage({
+      source: 'obsidian-csvzall', type: 'theme', version: 1, mode, variables: {},
+    }, '*');
+  }, colorScheme);
+  await expect(viewer.locator('html')).toHaveAttribute('data-csvzall-host-theme', colorScheme);
+  await viewer.locator('#file-input').setInputFiles({
+    name: 'series.csv', mimeType: 'text/csv', buffer: Buffer.from('Series,Value\nNorth,24\nSouth,18\n'),
+  });
+  await expect(viewer.getByRole('gridcell', { name: 'North' })).toHaveCSS('font-style', 'normal');
+  await expect(viewer.getByRole('columnheader', { name: 'Series' }).locator('.ag-header-cell-text'))
+    .toHaveCSS('font-style', 'normal');
+});
+
 test('opens a CSV in the grid @screenshots', async ({ page }, testInfo) => {
   await page.goto('/');
   await page.locator('#file-input').setInputFiles({
@@ -87,6 +105,7 @@ test('progressive indexing preserves a live edit and distinguishes generated col
   await expect(column('Name')).toBeVisible();
   await expect(column('Column 5')).toBeVisible();
   await expect(generated).toBeVisible();
+  await expect(generated.locator('.ag-header-cell-text')).toHaveCSS('font-style', 'italic');
   expect(await viewport.evaluate(element => element.scrollTop)).toBe(scrollTop);
   await expect(generated).toHaveAttribute('aria-colindex', '5');
   expect(await column('Column 5').getAttribute('col-id')).not.toBe(await generated.getAttribute('col-id'));
