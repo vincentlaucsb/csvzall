@@ -1,0 +1,22 @@
+name: Build WASM viewer
+description: Install Emscripten and compile the viewer for tests, releases and GitHub Pages.
+runs:
+  using: composite
+  steps:
+    - name: Install Emscripten SDK
+      shell: bash
+      env:
+        EMSDK_VERSION: 6.0.0
+      run: |
+        set -euo pipefail
+        git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+        "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+    - name: Build WASM target
+      shell: bash
+      run: |
+        set -euo pipefail
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        emcmake cmake -S . -B out/build/wasm -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+        cmake --build out/build/wasm --target csvzall_viewer_wasm --parallel 4
