@@ -1,0 +1,190 @@
+name: Verify csvzall 1.1.1 Linux archive
+on:
+  push:
+    branches: [codex/rebuild-linux-1.1.1]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            archive-extension: tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: '1.1.1'
+      CMAKE_GENERATOR: ${{ matrix.os == 'windows-latest' && 'Ninja' || 'Unix Makefiles' }}
+
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: 78dbe5716b3056fddc8759974fa051a9ba1042bd
+          submodules: recursive
+      - name: Verify source
+        run: node scripts/version.mjs check --tag "$RELEASE_TAG"
+
+      - name: Install CMake
+        uses: lukka/get-cmake@v4.3.3
+
+      - name: Set up MSVC for Ninja
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Install PostgreSQL client libraries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install libpq
+          echo "PostgreSQL_ROOT=$(brew --prefix libpq)" >> "$GITHUB_ENV"
+
+      - name: Detect CMake toolchain cache key
+        id: cmake-cache-key
+        shell: pwsh
+        run: |
+          function Convert-CachePart($value) {
+            $part = [string]$value
+            if ([string]::IsNullOrWhiteSpace($part)) {
+              return "unknown"
+            }
+            return ($part -replace '[^A-Za-z0-9_.-]+', '-').Trim('-')
+          }
+
+          $cmakeVersion = (cmake --version | Select-Object -First 1)
+          $defaultGenerator = (cmake --help | Where-Object { $_ -match '^\* ' } | Select-Object -First 1)
+          $defaultGenerator = $defaultGenerator -replace '^\*\s*', ''
+          $defaultGenerator = ($defaultGenerator -split '\s+=\s+', 2)[0].Trim()
+          if ($env:CMAKE_GENERATOR) { $defaultGenerator = $env:CMAKE_GENERATOR }
+
+          if ($env:RUNNER_OS -eq 'Windows') {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            $toolchain = if (Test-Path $vswhere) { & $vswhere -latest -property installationVersion } else { $env:VisualStudioVersion }
+            $toolchain = "vs-$toolchain"
+          } else {
+            $compiler = if ($env:CXX) { $env:CXX } else { "c++" }
+            $toolchain = (& $compiler --version | Select-Object -First 1)
+          }
+
+          $id = @(
+            Convert-CachePart $cmakeVersion
+            Convert-CachePart $defaultGenerator
+            Convert-CachePart $toolchain
+          ) -join '-'
+          "id=$id" >> $env:GITHUB_OUTPUT
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v5.0.5
+        with:
+          path: out/fetchcontent
+          key: ${{ runner.os }}-${{ runner.arch }}-cmake-fetchcontent-${{ steps.cmake-cache-key.outputs.id }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cmake-fetchcontent-${{ steps.cmake-cache-key.outputs.id }}-
+
+      # Restore compiler results only; build/ stays fresh on each hosted runner.
+      - name: Set up compiler cache
+        id: compiler-cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          toolchain: ${{ steps.cmake-cache-key.outputs.id }}
+          configuration: native-release-compressed-ON
+
+      - name: Configure CMake (macOS)
+        if: runner.os == 'macOS'
+        run: >
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCSVZALL_CXX_STANDARD=23
+          -DCMAKE_C_COMPILER_LAUNCHER=${{ steps.compiler-cache.outputs.launcher }}
+          -DCMAKE_CXX_COMPILER_LAUNCHER=${{ steps.compiler-cache.outputs.launcher }}
+          -DCSVZALL_REQUIRE_POSTGRESQL=ON -DCSVZALL_PREFER_SYSTEM_SIMDJSON=OFF
+          -DCSVZALL_PREFER_SYSTEM_NLOHMANN_JSON=OFF -DCSVZALL_PREFER_SYSTEM_SVGPLOT=OFF
+          -DPostgreSQL_ROOT="$PostgreSQL_ROOT"
+
+      - name: Configure CMake
+        if: runner.os != 'macOS'
+        run: >
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCSVZALL_CXX_STANDARD=23
+          -DCMAKE_C_COMPILER_LAUNCHER=${{ steps.compiler-cache.outputs.launcher }}
+          -DCMAKE_CXX_COMPILER_LAUNCHER=${{ steps.compiler-cache.outputs.launcher }}
+          -DCSVZALL_REQUIRE_POSTGRESQL=ON -DCSVZALL_PREFER_SYSTEM_SIMDJSON=OFF
+          -DCSVZALL_PREFER_SYSTEM_NLOHMANN_JSON=OFF -DCSVZALL_PREFER_SYSTEM_SVGPLOT=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4 --target csvzall
+
+      - name: Report compiler cache statistics
+        if: always() && steps.compiler-cache.outcome == 'success'
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_OS -eq 'Windows') {
+            sccache --show-stats
+          } else {
+            ccache --show-stats
+          }
+
+      - name: Package release binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $packageDir = "dist/package"
+          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+
+          $candidates = @(
+            "build/csvzall.exe",
+            "build/Release/csvzall.exe",
+            "build/RelWithDebInfo/csvzall.exe"
+          )
+          $binary = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $binary) {
+            throw "csvzall.exe was not found in the build output."
+          }
+          Copy-Item -LiteralPath $binary -Destination "$packageDir/csvzall.exe"
+
+          $runtimeFiles = @(
+            "build/*.dll",
+            "build/Release/*.dll",
+            "build/RelWithDebInfo/*.dll"
+          )
+          foreach ($pattern in $runtimeFiles) {
+            Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
+              Copy-Item -Destination $packageDir -Force
+          }
+
+          $safeTag = $env:RELEASE_TAG -replace '[\\/]', '-'
+          $arch = [string]$env:RUNNER_ARCH
+          $arch = $arch.ToLowerInvariant()
+          $assetPath = "dist/csvzall-$safeTag-${{ matrix.platform }}-$arch.${{ matrix.archive-extension }}"
+          Compress-Archive -Path "$packageDir/*" -DestinationPath $assetPath -Force
+          "ASSET_PATH=$assetPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Package release binary (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_dir="dist/package"
+          mkdir -p "$package_dir"
+
+          if [[ ! -f build/csvzall ]]; then
+            echo "csvzall was not found in the build output." >&2
+            exit 1
+          fi
+          cp build/csvzall "$package_dir/csvzall"
+          chmod +x "$package_dir/csvzall"
+
+          find build -maxdepth 2 -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) \
+            -exec cp {} "$package_dir/" \;
+
+          safe_tag="${RELEASE_TAG//\//-}"
+          arch="$(printf '%s' "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')"
+          asset_path="dist/csvzall-${safe_tag}-${{ matrix.platform }}-${arch}.${{ matrix.archive-extension }}"
+          tar -czf "$asset_path" -C "$package_dir" .
+          echo "ASSET_PATH=$asset_path" >> "$GITHUB_ENV"
+
+      - name: Check version and smoke test
+        run: |
+          test "$(build/csvzall --version 2>&1)" = "1.1.1"
+          build/csvzall --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: csvzall-1.1.1-linux
+          path: dist/csvzall-1.1.1-linux-x64.tar.gz
+          if-no-files-found: error
