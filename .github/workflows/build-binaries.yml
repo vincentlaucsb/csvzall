@@ -128,7 +128,8 @@ jobs:
           -DCSVZALL_PREFER_SYSTEM_NLOHMANN_JSON=OFF -DCSVZALL_PREFER_SYSTEM_SVGPLOT=OFF
 
       - name: Build
-        run: cmake --build build --config Release --parallel --target csvzall
+        # Match build.yml. Bare --parallel lets Make start unlimited compiler jobs.
+        run: cmake --build build --config Release --parallel ${{ runner.os == 'macOS' && 2 || 4 }} --target csvzall
 
       - name: Report compiler cache statistics
         if: always() && steps.compiler-cache.outcome == 'success'
