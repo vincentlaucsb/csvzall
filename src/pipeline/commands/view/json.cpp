@@ -1,6 +1,6 @@
 #include "json.hpp"
 #ifdef CSVZALL_HISTORY
-#include "viewer_core/local_history.hpp"
+#include "../../../viewer_core/local_history.hpp"
 #endif
 
 #include "sql.hpp"

@@ -1,8 +1,8 @@
 #pragma once
 #include <fstream>
 
-#include "pipeline/common/file_replace.hpp"
-#include "viewer_core/local_history.hpp"
+#include "../../../viewer_core/local_history.hpp"
+#include "../../common/file_replace.hpp"
 namespace csvzall::pipeline::commands::view_internal {
 namespace local = ::csvzall::viewer::local;
 namespace fs = std::filesystem;
@@ -27,6 +27,8 @@ struct Preview {
   history::Id selected = 0;
   HistoryJson page(history::Document& doc, history::Id id,
                    std::uint64_t offset) {
+    if (offset > 512ull * 1024 * 1024)
+      throw std::runtime_error("Invalid preview offset");
     if (!selected || selected != id) {
       csv.reset();
       selected = 0;
@@ -96,28 +98,34 @@ inline void HistoryRequest(CsvViewData& data, Preview& preview, bool editable,
     if (op == "list") {
       result = preview.binding;
     } else {
-    auto obs = observe_file(path);
-    if (op != "list" && op != "observe") {
-      if (!editable) throw std::runtime_error("Read only");
-      auto expected = body.value("path", std::string{});
-      if (op == "undo")
-        wait(undo(store, key, expected));
-      else if (op == "relink")
-        wait(relink(store, key, expected, local::checked(obs)));
-    }
-    if (obs && op != "undo") {
-      auto r = local::capture(
-          store, *obs, op == "separate" ? Follow::separate : Follow::automatic);
-      result["active"] = r.document ? r.document->id() : "";
-      result["previous"] = r.previous;
-      result["candidates"] = r.candidates;
-      result["evidence"] = r.evidence;
-    }
-    preview.binding = result;
+      auto obs = observe_file(path);
+      if (op != "observe") {
+        if (!editable) throw std::runtime_error("Read only");
+        auto expected = body.value("path", std::string{});
+        if (op == "undo")
+          wait(undo(store, key, expected));
+        else if (op == "relink")
+          wait(relink(store, key, expected, local::checked(obs)));
+      }
+      if (obs && op != "undo") {
+        auto r = local::capture(
+            store, *obs,
+            op == "separate" ? Follow::separate : Follow::automatic);
+        result["active"] = r.document ? r.document->id() : "";
+        result["previous"] = r.previous;
+        result["candidates"] = r.candidates;
+        result["evidence"] = r.evidence;
+      }
+      preview.binding = result;
     }
     if (op != "observe") {
       auto docs = HistoryJson::array();
       for (auto& h : wait(histories(store))) {
+        if (!h.path.empty() &&
+            fs::u8path(h.path) == fs::absolute(path).lexically_normal() &&
+            result.value("active", std::string{}) == h.id &&
+            !h.previous.empty())
+          result["previous"] = h.previous.back();
         auto revisions = HistoryJson::array();
         for (auto& rev : h.revisions)
           revisions.push_back({{"id", std::to_string(rev.id)},

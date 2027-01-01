@@ -68,7 +68,11 @@ void finish(const Stage& stage, Origin origin) {
   if (saved.bytes != stage.desired)
     throw std::runtime_error(
         "Disk changed after replacement. File History save remains pending.");
-  wait(known_save(stage.store, stage.doc.id(), std::move(saved), stage.pending,
-                  origin));
+  if (!async::awaitable_get(known_save(stage.store, stage.doc.id(),
+                                       std::move(saved), stage.pending,
+                                       origin)))
+    throw std::runtime_error(
+        "File replaced. File History could not confirm publication. Review "
+        "pending versions.");
 }
 }  // namespace csvzall::viewer::local

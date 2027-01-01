@@ -81,9 +81,13 @@ export function mountHistory(shell) {
     button('undo').hidden = !active || !catalog.previous;
     button('restore').hidden = !active || !shell.schema.editable;
     button('relink').hidden = active || !doc || !!catalog.active;
-    button('separate').hidden = !!catalog.active;
+    button('separate').hidden = !!catalog.active || !shell.schema.editable;
+    if (!shell.schema.editable) button('undo').hidden = button('relink').hidden = true;
     message.textContent = active && catalog.previous ? 'Previous path · ' + catalog.previous :
       catalog.evidence || 'Source unavailable. Select a revision to preview or export.';
+    if (doc?.revisions.some(item => item.origin === 4)) {
+      message.textContent += ' · Pending saves are unconfirmed. Check disk before restoring.';
+    }
     for (const [i,item] of [...(doc?.revisions ?? [])].reverse().entries()) {
       const b = document.createElement('button');
       b.textContent = (!i && active && item.origin !== 4 ? 'Current · ' : '') + origins[item.origin];
@@ -114,7 +118,9 @@ export function mountHistory(shell) {
     }
     if (!revision) throw new Error('Select a revision first.');
     if (action === 'compare') {
+      const selected = revision;
       const r = await request(action);
+      if (selected !== revision) return;
       message.textContent = r.equal ? 'Identical to disk' : 'First difference at byte ' + r.offset +
         ' · Revision ' + r.saved + ' bytes · Disk ' + r.disk + ' bytes';
     } else if (action === 'export') {
