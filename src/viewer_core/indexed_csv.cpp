@@ -968,21 +968,35 @@ void CsvIndexedFile::save(const std::vector<std::string>& columns) {
   const auto temp = target.parent_path() /
       (target.filename().string() + ".csvzall-save-" + GenerateSaveToken() + ".tmp");
   try {
+#ifdef CSVZALL_HISTORY
+    std::optional<history::File> file;
+    if (local::enabled()) file.emplace(local::bind_file(target));
+#endif
     write_save_file(temp, columns);
     if (source_changed()) {
       throw std::runtime_error("source file changed externally; reload before saving");
     }
 #ifdef CSVZALL_HISTORY
-    auto stage = local::prepare(input_path_, temp);
-    if (stage && (source_changed() || local::read(temp).bytes != stage->desired ||
-                  local::read(target) != stage->before)) {
-      throw std::runtime_error("source file changed externally; reload before saving");
+    if (file) {
+      auto path = temp.u8string();
+      auto outcome = local::wait(file->save(
+          history::StagedFile{std::string(path.begin(), path.end())},
+          {.publish = [&]() -> history::Result<void> {
+             if (source_changed()) return std::unexpected(history::Error::conflict);
+             commit_save_file(temp);
+             return {};
+           }}));
+      if (!outcome.saved) {
+        discard_save_file();
+        std::filesystem::remove(temp);
+        reload();
+      }
+      if (outcome.attention)
+        throw local::SavedWithWarning("File saved. File History needs attention. Do not repeat the edit.");
+      return;
     }
 #endif
     commit_save_file(temp);
-#ifdef CSVZALL_HISTORY
-    if (stage) local::finish(*stage, history::Origin::local);
-#endif
   } catch (...) {
     discard_save_file();
     std::error_code ec;

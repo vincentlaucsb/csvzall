@@ -1357,7 +1357,9 @@ export function createViewerShell({ backend, createGrid, createContextMenu, crea
         },
       });
       recovery.splice(0, savedEditCount);
-      setStatus(savedResult.chartError ? 'Saved. Chart generation failed: ' + savedResult.chartError : 'Saved ' + name + '.',
+      if (savedResult.historyWarning) {
+        setStatus(savedResult.historyWarning, savedResult.historyWarning);
+      } else setStatus(savedResult.chartError ? 'Saved. Chart generation failed: ' + savedResult.chartError : 'Saved ' + name + '.',
         savedResult.chartError ? 'Saved. Chart generation failed: ' + savedResult.chartError : 'Saved.');
     } catch (error) {
       autoSave.failed();

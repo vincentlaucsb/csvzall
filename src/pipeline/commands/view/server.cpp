@@ -675,8 +675,17 @@ void ViewServer::RegisterCsvRoutes() {
                          return;
                        }
                        try {
-                         impl_->data->save(
-                             JsonStringArrayFieldOr(request.body, "columns", {}));
+                         const auto columns = JsonStringArrayFieldOr(request.body, "columns", {});
+#ifdef CSVZALL_HISTORY
+                         std::string history_warning;
+                         try {
+                           impl_->data->save(columns);
+                         } catch (const ::csvzall::viewer::local::SavedWithWarning& warning) {
+                           history_warning = warning.what();
+                         }
+#else
+                         impl_->data->save(columns);
+#endif
                          std::size_t charts_generated = 0;
                          std::string chart_error;
                          try {
@@ -690,8 +699,15 @@ void ViewServer::RegisterCsvRoutes() {
                              impl_->logger.error(chart_error);
                            }
                          }
-                         response.set_content(SaveResultJson(charts_generated, chart_error),
-                                              "application/json; charset=utf-8");
+                         auto payload = SaveResultJson(charts_generated, chart_error);
+#ifdef CSVZALL_HISTORY
+                         if (!history_warning.empty()) {
+                           auto result = nlohmann::json::parse(payload);
+                           result["historyWarning"] = history_warning;
+                           payload = result.dump();
+                         }
+#endif
+                         response.set_content(payload, "application/json; charset=utf-8");
                        } catch (const std::exception& ex) {
                          response.status = 409;
                          response.set_content(std::string(ex.what()) + "\n",

@@ -133,7 +133,8 @@ export function mountHistory(shell) {
       await shell.finishEditing();
       if (shell.dirty || shell.saving) throw new Error('Save your edits first.');
       if (confirm('Replace this file with revision #' + revision + '? The current bytes will remain in history.')) {
-        await request(action,{confirmed:true});
+        const result = await request(action,{confirmed:true});
+        if (result.warning) alert(result.warning);
         location.reload();
       }
     }

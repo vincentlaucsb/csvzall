@@ -78,21 +78,12 @@ inline void HistoryRequest(CsvViewData& data, Preview& preview, bool editable,
     if (!editable || data.modified() || data.source_changed() ||
         !body.value("confirmed", false))
       throw std::runtime_error("Save or reload before restoring.");
-    auto original = local::read(path);
-    auto match = local::capture(store, original);
-    if (!match.document || match.document->id() != key)
-      throw std::runtime_error("Restore is limited to the active document.");
-    Scratch tmp{path.parent_path() / (GenerateSessionToken() + ".tmp")};
-    auto bytes = wait(doc.restore(id));
-    tmp.write(bytes);
-    auto stage = local::prepare(path, tmp.path);
-    if (!stage || stage->doc.id() != key || stage->before != original ||
-        data.source_changed() || local::read(tmp.path).bytes != bytes ||
-        local::read(path) != original)
-      throw std::runtime_error("Source changed during restore.");
-    common::ReplaceFileWith(tmp.path, path, "restore");
-    local::finish(*stage, Origin::restore);
+    auto file = local::bind_file(path);
+    if (file.id() != key || data.source_changed())
+      throw std::runtime_error("Restore is limited to the unchanged active document.");
+    auto outcome = wait(file.restore(id, true));
     data.reset();
+    if (outcome.attention) result["warning"] = "File restored. History needs attention.";
   } else if (op == "list" || op == "undo" || op == "relink" ||
              op == "separate" || op == "observe") {
     if (op == "list") {

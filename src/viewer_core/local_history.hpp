@@ -18,6 +18,7 @@ template <class T>
 T wait(Task<T> t) {
   return checked(async::awaitable_get(std::move(t)));
 }
+struct SavedWithWarning : std::runtime_error { using std::runtime_error::runtime_error; };
 bool enabled();
 fs::path directory();
 Store connect();
@@ -25,13 +26,5 @@ Observation read(const fs::path&);
 bool verify_move(const fs::path& from, const fs::path& to);
 Resolution capture(Store, const Observation&,
                    Follow follow = Follow::automatic);
-struct Stage {
-  Store store;
-  Document doc;
-  Observation before;
-  Bytes desired;
-  Id pending;
-};
-std::optional<Stage> prepare(const fs::path&, const fs::path&);
-void finish(const Stage&, Origin);
+File bind_file(const fs::path&);
 }  // namespace csvzall::viewer::local

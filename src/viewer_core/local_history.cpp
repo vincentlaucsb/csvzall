@@ -2,7 +2,7 @@
 
 #include <cstdlib>
 #include <history/sqlite.hpp>
-#include <thread>
+
 namespace csvzall::viewer::local {
 bool enabled() {
   auto dir = std::getenv("CSVZALL_HISTORY_DIR");
@@ -35,44 +35,18 @@ Resolution capture(Store s, const Observation& o, Follow mode) {
   auto path = fs::u8path(o.path);
   auto result = wait(open_file(s, path, {zstd(), mode, true}));
   if (!result.document) return result;
-  auto& doc = *result.document;
-  auto list = wait(doc.list());
-  if (!list.empty() && list.back().content != fingerprint(o.bytes))
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
   if (read(path) != o)
     throw std::runtime_error("source file changed externally; retry");
-  if (!list.empty() && list.back().info.origin != Origin::pending &&
-      list.back().content == fingerprint(o.bytes) &&
-      wait(doc.restore(list.back().id)) == o.bytes) {
-    wait(known_save(s, doc.id(), o, list.back().id));
-    return result;
-  }
-  auto origin = list.empty() ? Origin::initial : Origin::external;
-  auto observed = wait(doc.commit(o.bytes, {origin, o.mtime}));
-  wait(known_save(s, doc.id(), o, observed.id));
+  if (bind_file(path).id() != result.document->id())
+    throw std::runtime_error("Review File History before saving");
   return result;
 }
-std::optional<Stage> prepare(const fs::path& target, const fs::path& temp) {
-  if (!enabled()) return {};
-  auto s = connect();
-  auto before = read(target);
-  auto match = capture(s, before);
-  if (!match.document)
-    throw std::runtime_error("Review File History before saving");
-  auto desired = read(temp).bytes;
-  auto r = wait(match.document->commit(desired, {Origin::pending}));
-  return Stage{s, *match.document, std::move(before), std::move(desired), r.id};
-}
-void finish(const Stage& stage, Origin origin) {
-  auto saved = read(fs::u8path(stage.before.path));
-  if (saved.bytes != stage.desired)
-    throw std::runtime_error(
-        "Disk changed after replacement. File History save remains pending.");
-  if (!async::awaitable_get(known_save(stage.store, stage.doc.id(),
-                                       std::move(saved), stage.pending,
-                                       origin)))
-    throw std::runtime_error(
-        "File replaced. File History could not confirm publication. Review "
-        "pending versions.");
+File bind_file(const fs::path& path) {
+  auto db = (directory() / "revisions.sqlite").u8string();
+  auto name = path.u8string();
+  return wait(history::open(std::string(name.begin(), name.end()),
+      {.storage = sqlite(std::string(db.begin(), db.end())),
+       .codec = zstd(), .retention = keep_last(1000),
+       .track_replacements = true}));
 }
 }  // namespace csvzall::viewer::local
