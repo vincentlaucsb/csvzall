@@ -974,8 +974,8 @@ void CsvIndexedFile::save(const std::vector<std::string>& columns) {
     }
 #ifdef CSVZALL_HISTORY
     auto stage = local::prepare(input_path_, temp);
-    if (stage && (source_changed() || local::read(target) != stage->before ||
-                  local::read(temp).bytes != stage->desired)) {
+    if (stage && (source_changed() || local::read(temp).bytes != stage->desired ||
+                  local::read(target) != stage->before)) {
       throw std::runtime_error("source file changed externally; reload before saving");
     }
 #endif

@@ -135,8 +135,8 @@ export function mountHistory(shell) {
   select.onchange = display;
   dialog.onclose = clear;
   for (const b of dialog.querySelectorAll('[data-op]')) b.onclick = () => act(b.dataset.op).catch(report);
-  launch.onclick = () => {dialog.showModal(); refresh('list').catch(report);};
-  request('observe').then(r => {
+  launch.onclick = () => {dialog.showModal(); initial.then(() => refresh('list')).catch(report);};
+  const initial = request('observe').then(r => {
     if (r.previous || r.candidates?.length) launch.textContent = 'File History · Review';
   }).catch(e => shell.setStatus(e.message));
 }

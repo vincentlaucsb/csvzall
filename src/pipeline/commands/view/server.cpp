@@ -627,6 +627,15 @@ void ViewServer::RegisterCsvRoutes() {
                          return;
                        }
                        try {
+#ifdef CSVZALL_HISTORY
+                         if (::csvzall::viewer::local::enabled() && impl_->data->source_changed()) {
+                           namespace local = ::csvzall::viewer::local;
+                           auto observed = history::observe_file(impl_->data->input_path());
+                           if (observed) local::capture(local::connect(), *observed);
+                           else if (observed.error() != history::Error::missing_file)
+                             throw std::runtime_error("File History could not verify external bytes");
+                         }
+#endif
                          const bool changed = view_internal::JsonBoolFieldOr(request.body, "checkOnly", false)
                            ? impl_->data->source_changed()
                            : impl_->data->reload_if_changed();
