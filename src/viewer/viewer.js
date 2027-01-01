@@ -28,5 +28,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const removeUpdates = installHostCsvUpdates({ shell, source: 'csvzall-viewer' });
     window.addEventListener('pagehide', () => { removeUpdates(); removeSave(); shell.destroy(); }, {once:true});
     await shell.start();
+    if (backend.historyEnabled) {
+      requestAnimationFrame(() => requestAnimationFrame(async () => {
+        const { mountHistory } = await import('./modules/features/history.mjs');
+        mountHistory(shell);
+      }));
+    }
   }).catch(error => { const status = document.getElementById('status'); if (status) status.textContent = error.message; });
 }

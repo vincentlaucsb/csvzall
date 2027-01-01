@@ -1,4 +1,7 @@
 #include "indexed_csv.hpp"
+#ifdef CSVZALL_HISTORY
+#include "local_history.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -825,6 +828,15 @@ bool CsvIndexedFile::recover_renamed_source() {
   auto path = input_path_;
   auto name = file_name_;
   if (!RecoverRenamedSource(path, name, file_size_, source_mtime_)) return false;
+#ifdef CSVZALL_HISTORY
+  if (local::enabled()) {
+    auto identity = GetSourceIdentity(path);
+    identity[3] = source_identity_[3];
+    if (identity != source_identity_ || !local::verify_move(input_path_, path))
+      throw std::runtime_error("Unverified rename. Reopen and review File History.");
+    source_identity_ = GetSourceIdentity(path);
+  }
+#endif
   editor_->rebind_source(path);
   input_path_ = std::move(path);
   file_name_ = std::move(name);
@@ -911,7 +923,11 @@ bool CsvIndexedFile::source_changed() const {
   return !FileExists(input_path_) ||
          GetFileSize(input_path_) != file_size_ ||
          GetFileMtime(input_path_) != source_mtime_ ||
-         (!allow_rename_recovery_ && GetSourceIdentity(input_path_) != source_identity_);
+         ((!allow_rename_recovery_
+#ifdef CSVZALL_HISTORY
+           || local::enabled()
+#endif
+          ) && GetSourceIdentity(input_path_) != source_identity_);
 }
 
 bool CsvIndexedFile::reload_if_changed() {
@@ -956,7 +972,17 @@ void CsvIndexedFile::save(const std::vector<std::string>& columns) {
     if (source_changed()) {
       throw std::runtime_error("source file changed externally; reload before saving");
     }
+#ifdef CSVZALL_HISTORY
+    auto stage = local::prepare(input_path_, temp);
+    if (stage && (source_changed() || local::read(target) != stage->before ||
+                  local::read(temp).bytes != stage->desired)) {
+      throw std::runtime_error("source file changed externally; reload before saving");
+    }
+#endif
     commit_save_file(temp);
+#ifdef CSVZALL_HISTORY
+    if (stage) local::finish(*stage, history::Origin::local);
+#endif
   } catch (...) {
     discard_save_file();
     std::error_code ec;

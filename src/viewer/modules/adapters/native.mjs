@@ -33,6 +33,7 @@ export function createNativeAdapter({
     readCsvOptions: 'read-csv-options',
   };
   return {
+    get historyEnabled() { return !!current?.historyEnabled; },
     capabilities: { localFiles: false, columnOrder: true },
     prefetchFirstPage(limit) {
       // A failed speculative read can be retried when the grid actually asks for rows.

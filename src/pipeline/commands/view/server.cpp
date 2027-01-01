@@ -23,6 +23,9 @@
 
 #include "../../../../vendor/httplib/httplib.h"
 
+#ifdef CSVZALL_HISTORY
+#include "history_routes.hpp"
+#endif
 namespace csvzall::pipeline::commands {
 
 namespace {
@@ -317,6 +320,20 @@ void ViewServer::RegisterJsonRoutes() {
 }
 
 void ViewServer::RegisterCsvRoutes() {
+#ifdef CSVZALL_HISTORY
+  if (::csvzall::viewer::local::enabled()) {
+    auto preview = std::make_shared<view_internal::Preview>();
+    impl_->server.Post("/api/history", impl_->WithDataLock(
+      [this, preview](const httplib::Request& req, httplib::Response& res) {
+        if (!impl_->HasValidToken(req)) return impl_->RejectUnauthorized(res);
+        try {
+          view_internal::HistoryRequest(*impl_->data, *preview, impl_->editable, req, res);
+        } catch (const std::exception& ex) {
+          BadRequest(res, ex.what());
+        }
+      }));
+  }
+#endif
   impl_->server.Get("/api/schema",
                     impl_->WithDataLock([this](const httplib::Request& request, httplib::Response& response) {
                       if (!impl_->HasValidToken(request)) {
