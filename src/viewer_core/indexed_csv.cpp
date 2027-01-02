@@ -1,4 +1,7 @@
 #include "indexed_csv.hpp"
+#ifdef CSVZALL_HISTORY
+#include "local_history.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -257,6 +260,28 @@ csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format)
   std::string sample(256 * 1024, '\0');
   input.read(sample.data(), static_cast<std::streamsize>(sample.size()));
   sample.resize(static_cast<std::size_t>(input.gcount()));
+  return InferSampleFormat(sample, input.eof(), std::move(format));
+}
+
+std::string GenerateSaveToken() {
+  std::random_device rd;
+  std::uniform_int_distribution<unsigned int> dist(0, 255);
+  static constexpr char hex[] = "0123456789abcdef";
+
+  std::string token;
+  token.reserve(32);
+  for (int i = 0; i < 16; ++i) {
+    const auto byte = dist(rd);
+    token.push_back(hex[(byte >> 4) & 0x0f]);
+    token.push_back(hex[byte & 0x0f]);
+  }
+  return token;
+}
+
+}  // namespace
+
+csv::CSVFormat InferSampleFormat(const std::string& sample, bool complete, csv::CSVFormat format) {
+  const bool infer_quote = format.is_quoting_enabled() && format.get_quote_char() == '"';
   format = InferViewerDelimiter(sample, std::move(format));
 
   // Single quoting requires positive evidence. Avoid opening a second
@@ -288,7 +313,7 @@ csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format)
         for (++i; i < sample.size(); ++i) {
           if (sample[i] != quote) { structural = structural || boundary(sample[i]); continue; }
           if (i + 1 < sample.size() && sample[i + 1] == quote) { ++i; continue; }
-          if ((i + 1 < sample.size() ? boundary(sample[i + 1]) : input.eof()) && (!require_structure || structural)) ++count;
+          if ((i + 1 < sample.size() ? boundary(sample[i + 1]) : complete) && (!require_structure || structural)) ++count;
           break;
         }
       }
@@ -299,23 +324,6 @@ csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format)
   if (evidence('"', false) == 0 && evidence('\'', true) > 0 && delimiter != '\'') format.quote('\'');
   return format;
 }
-
-std::string GenerateSaveToken() {
-  std::random_device rd;
-  std::uniform_int_distribution<unsigned int> dist(0, 255);
-  static constexpr char hex[] = "0123456789abcdef";
-
-  std::string token;
-  token.reserve(32);
-  for (int i = 0; i < 16; ++i) {
-    const auto byte = dist(rd);
-    token.push_back(hex[(byte >> 4) & 0x0f]);
-    token.push_back(hex[byte & 0x0f]);
-  }
-  return token;
-}
-
-}  // namespace
 
 CsvIndexedFile CsvIndexedFile::Open(
     const std::string& input_path,
@@ -825,6 +833,15 @@ bool CsvIndexedFile::recover_renamed_source() {
   auto path = input_path_;
   auto name = file_name_;
   if (!RecoverRenamedSource(path, name, file_size_, source_mtime_)) return false;
+#ifdef CSVZALL_HISTORY
+  if (local::enabled()) {
+    auto identity = GetSourceIdentity(path);
+    identity[3] = source_identity_[3];
+    if (identity != source_identity_ || !local::verify_move(input_path_, path))
+      throw std::runtime_error("Unverified rename. Reopen and review File History.");
+    source_identity_ = GetSourceIdentity(path);
+  }
+#endif
   editor_->rebind_source(path);
   input_path_ = std::move(path);
   file_name_ = std::move(name);
@@ -911,7 +928,11 @@ bool CsvIndexedFile::source_changed() const {
   return !FileExists(input_path_) ||
          GetFileSize(input_path_) != file_size_ ||
          GetFileMtime(input_path_) != source_mtime_ ||
-         (!allow_rename_recovery_ && GetSourceIdentity(input_path_) != source_identity_);
+         ((!allow_rename_recovery_
+#ifdef CSVZALL_HISTORY
+           || local::enabled()
+#endif
+          ) && GetSourceIdentity(input_path_) != source_identity_);
 }
 
 bool CsvIndexedFile::reload_if_changed() {
@@ -952,10 +973,34 @@ void CsvIndexedFile::save(const std::vector<std::string>& columns) {
   const auto temp = target.parent_path() /
       (target.filename().string() + ".csvzall-save-" + GenerateSaveToken() + ".tmp");
   try {
+#ifdef CSVZALL_HISTORY
+    std::optional<history::File> file;
+    if (local::enabled()) file.emplace(local::bind_file(target));
+#endif
     write_save_file(temp, columns);
     if (source_changed()) {
       throw std::runtime_error("source file changed externally; reload before saving");
     }
+#ifdef CSVZALL_HISTORY
+    if (file) {
+      auto path = temp.u8string();
+      auto outcome = local::wait(file->save(
+          history::StagedFile{std::string(path.begin(), path.end())},
+          {.publish = [&]() -> history::Result<void> {
+             if (source_changed()) return std::unexpected(history::Error::conflict);
+             commit_save_file(temp);
+             return {};
+           }}));
+      if (!outcome.saved) {
+        discard_save_file();
+        std::filesystem::remove(temp);
+        reload();
+      }
+      if (outcome.attention)
+        throw local::SavedWithWarning("File saved. File History needs attention. Do not repeat the edit.");
+      return;
+    }
+#endif
     commit_save_file(temp);
   } catch (...) {
     discard_save_file();

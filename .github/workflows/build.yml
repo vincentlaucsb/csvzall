@@ -24,7 +24,7 @@ jobs:
         run: node --test tests/obsidian_profile.test.mjs
 
   build:
-    name: ${{ matrix.obsidian == 'ON' && format('build ({0}, Obsidian helper)', matrix.os) || (matrix.compressed == 'ON' && format('build ({0})', matrix.os) || format('build ({0}, compressed OFF)', matrix.os)) }}
+    name: ${{ matrix.history == 'ON' && 'build (ubuntu-latest, native history)' || matrix.obsidian == 'ON' && format('build ({0}, Obsidian helper)', matrix.os) || (matrix.compressed == 'ON' && format('build ({0})', matrix.os) || format('build ({0}, compressed OFF)', matrix.os)) }}
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_GENERATOR: ${{ matrix.os == 'windows-latest' && 'Ninja' || 'Unix Makefiles' }}
@@ -32,7 +32,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         compressed: ["ON"]
+        history: ["OFF"]
         include:
+          - os: ubuntu-latest
+            compressed: "ON"
+            history: "ON"
+            cmake_options: -DCSVZALL_HISTORY=ON
           - os: ubuntu-latest
             compressed: "OFF"
           - os: ubuntu-latest

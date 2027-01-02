@@ -1,4 +1,7 @@
 #include "json.hpp"
+#ifdef CSVZALL_HISTORY
+#include "../../../viewer_core/local_history.hpp"
+#endif
 
 #include "sql.hpp"
 
@@ -53,6 +56,9 @@ std::vector<std::string> StringsFromJsonArray(const Json& value) {
 std::string BuildSchemaJson(const CsvViewData& data, bool editable) {
   Json json;
   json["file"] = data.file_name();
+#ifdef CSVZALL_HISTORY
+  if (::csvzall::viewer::local::enabled()) json["historyEnabled"] = true;
+#endif
   json["columns"] = data.headers();
   json["columnIds"] = data.column_ids();
   json["generatedColumns"] = data.generated_columns();

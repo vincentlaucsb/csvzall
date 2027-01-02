@@ -17,6 +17,7 @@ set(_assets
   "/assets/modules/json-editor.mjs|${VIEWER_SOURCE_DIR}/modules/json-editor.mjs|application/javascript|json_editor_2"
   "/assets/modules/json-document.mjs|${VIEWER_SOURCE_DIR}/modules/json-document.mjs|application/javascript|json_editor_3"
   "/assets/modules/codemirror-json.mjs|${VIEWER_SOURCE_DIR}/modules/codemirror-json.mjs|application/javascript|json_editor_4"
+  "/assets/modules/features/history.mjs|${VIEWER_SOURCE_DIR}/modules/features/history.mjs|application/javascript|viewer_history"
   "/assets/modules/features/style.mjs|${VIEWER_SOURCE_DIR}/modules/features/style.mjs|application/javascript|viewer_feature_style_mjs"
   "/assets/modules/features/charts.css|${VIEWER_SOURCE_DIR}/modules/features/charts.css|text/css|viewer_feature_charts_css"
   "/assets/modules/features/sql.css|${VIEWER_SOURCE_DIR}/modules/features/sql.css|text/css|viewer_feature_sql_css"

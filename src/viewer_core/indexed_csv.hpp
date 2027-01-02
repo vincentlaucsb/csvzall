@@ -20,6 +20,8 @@
 
 namespace csvzall::viewer {
 
+csv::CSVFormat InferSampleFormat(const std::string& sample, bool complete, csv::CSVFormat format);
+
 struct CsvColumnDescriptor {
   std::string id;
   std::string name;
@@ -93,6 +95,7 @@ class CsvIndexedFile {
   void keep_original_path();
   bool recover_renamed_source();
   [[nodiscard]] bool source_changed() const;
+  [[nodiscard]] bool modified() const { return modified_; }
   bool reload_if_changed();
   void reset();
   void save(const std::vector<std::string>& columns = {});
@@ -216,6 +219,7 @@ class CsvViewData {
   void keep_original_path();
   bool recover_renamed_source();
   [[nodiscard]] bool source_changed() const;
+  [[nodiscard]] bool modified() const { return data_.modified(); }
   bool reload_if_changed();
   void reset();
   void save(const std::vector<std::string>& columns = {});

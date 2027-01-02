@@ -32,6 +32,9 @@ if(NOT CSVZALL_OBSIDIAN_BUILD)
   )
 endif()
 target_sources(csvzall_tests PRIVATE test_view_dialect.cpp)
+if(CSVZALL_HISTORY)
+  target_sources(csvzall_tests PRIVATE test_history.cpp)
+endif()
 
 if(CSVZALL_HAVE_SVGPLOT)
   target_sources(csvzall_tests PRIVATE

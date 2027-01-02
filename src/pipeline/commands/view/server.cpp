@@ -23,6 +23,9 @@
 
 #include "../../../../vendor/httplib/httplib.h"
 
+#ifdef CSVZALL_HISTORY
+#include "history_routes.hpp"
+#endif
 namespace csvzall::pipeline::commands {
 
 namespace {
@@ -317,6 +320,20 @@ void ViewServer::RegisterJsonRoutes() {
 }
 
 void ViewServer::RegisterCsvRoutes() {
+#ifdef CSVZALL_HISTORY
+  if (::csvzall::viewer::local::enabled()) {
+    auto preview = std::make_shared<view_internal::Preview>();
+    impl_->server.Post("/api/history",
+      [this, preview](const httplib::Request& req, httplib::Response& res) {
+        if (!impl_->HasValidToken(req)) return impl_->RejectUnauthorized(res);
+        try {
+          view_internal::HistoryRequest(*impl_->data, *preview, impl_->editable, impl_->data_mutex, req, res);
+        } catch (const std::exception& ex) {
+          BadRequest(res, ex.what());
+        }
+      });
+  }
+#endif
   impl_->server.Get("/api/schema",
                     impl_->WithDataLock([this](const httplib::Request& request, httplib::Response& response) {
                       if (!impl_->HasValidToken(request)) {
@@ -610,6 +627,15 @@ void ViewServer::RegisterCsvRoutes() {
                          return;
                        }
                        try {
+#ifdef CSVZALL_HISTORY
+                         if (::csvzall::viewer::local::enabled() && impl_->data->source_changed()) {
+                           namespace local = ::csvzall::viewer::local;
+                           auto observed = history::observe_file(impl_->data->input_path());
+                           if (observed) local::capture(local::connect(impl_->data->input_path()), *observed);
+                           else if (observed.error() != history::Error::missing_file)
+                             throw std::runtime_error("File History could not verify external bytes");
+                         }
+#endif
                          const bool changed = view_internal::JsonBoolFieldOr(request.body, "checkOnly", false)
                            ? impl_->data->source_changed()
                            : impl_->data->reload_if_changed();
@@ -649,8 +675,17 @@ void ViewServer::RegisterCsvRoutes() {
                          return;
                        }
                        try {
-                         impl_->data->save(
-                             JsonStringArrayFieldOr(request.body, "columns", {}));
+                         const auto columns = JsonStringArrayFieldOr(request.body, "columns", {});
+#ifdef CSVZALL_HISTORY
+                         std::string history_warning;
+                         try {
+                           impl_->data->save(columns);
+                         } catch (const ::csvzall::viewer::local::SavedWithWarning& warning) {
+                           history_warning = warning.what();
+                         }
+#else
+                         impl_->data->save(columns);
+#endif
                          std::size_t charts_generated = 0;
                          std::string chart_error;
                          try {
@@ -664,8 +699,15 @@ void ViewServer::RegisterCsvRoutes() {
                              impl_->logger.error(chart_error);
                            }
                          }
-                         response.set_content(SaveResultJson(charts_generated, chart_error),
-                                              "application/json; charset=utf-8");
+                         auto payload = SaveResultJson(charts_generated, chart_error);
+#ifdef CSVZALL_HISTORY
+                         if (!history_warning.empty()) {
+                           auto result = nlohmann::json::parse(payload);
+                           result["historyWarning"] = history_warning;
+                           payload = result.dump();
+                         }
+#endif
+                         response.set_content(payload, "application/json; charset=utf-8");
                        } catch (const std::exception& ex) {
                          response.status = 409;
                          response.set_content(std::string(ex.what()) + "\n",

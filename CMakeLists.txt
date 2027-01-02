@@ -797,6 +797,20 @@ set(CSVZALL_APP_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp
   ${CSVZALL_CORE_SOURCES})
 
+option(CSVZALL_HISTORY "Enable native CSV revision support" OFF)
+if(CSVZALL_HISTORY)
+  set(HISTORY_FILESYSTEM ON)
+  set(HISTORY_SQLITE ON)
+  set(HISTORY_ZSTD ON)
+  set(HISTORY_TESTS OFF)
+  FetchContent_Declare(history_cpp
+    GIT_REPOSITORY https://github.com/vincentlaucsb/history-cpp.git
+    GIT_TAG 4fb8f78c4079937cf0d83db50ca368f6b8dc6f11)
+  FetchContent_MakeAvailable(history_cpp)
+  list(APPEND CSVZALL_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_core/local_history.cpp)
+  list(APPEND CSVZALL_APP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_core/local_history.cpp)
+endif()
+
 function(csvzall_core_link_libraries out_var)
   set(LINK_LIBS
     ${CSVZALL_SIMDJSON_TARGET}
@@ -805,6 +819,9 @@ function(csvzall_core_link_libraries out_var)
     csv_indexed
     SQLiteCpp
     csvzall_sqlean)
+  if(CSVZALL_HISTORY)
+    list(APPEND LINK_LIBS history::filesystem history::sqlite history::zstd)
+  endif()
 
   if(CSVZALL_ENABLE_COMPRESSED_INPUT)
     list(APPEND LINK_LIBS ${CSVZALL_ZLIB_TARGET})
@@ -828,6 +845,9 @@ function(csvzall_core_link_libraries out_var)
 endfunction()
 
 function(csvzall_apply_common_target_settings target_name)
+  if(CSVZALL_HISTORY)
+    target_compile_definitions(${target_name} PUBLIC CSVZALL_HISTORY=1)
+  endif()
   if(CSVZALL_OBSIDIAN_BUILD)
     target_compile_definitions(${target_name} PUBLIC CSVZALL_OBSIDIAN_BUILD=1)
   endif()
