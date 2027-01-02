@@ -805,7 +805,7 @@ if(CSVZALL_HISTORY)
   set(HISTORY_TESTS OFF)
   FetchContent_Declare(history_cpp
     GIT_REPOSITORY https://github.com/vincentlaucsb/history-cpp.git
-    GIT_TAG f97c9b3a40a79aa8afeebca3f2ce88a64f5cc9d9)
+    GIT_TAG 087daf7d0db73a4267cf3f5811038a65bf8e3ba3)
   FetchContent_MakeAvailable(history_cpp)
   list(APPEND CSVZALL_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_core/local_history.cpp)
   list(APPEND CSVZALL_APP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer_core/local_history.cpp)
