@@ -63,8 +63,10 @@ async function trial(browser, enabled) {
       const nav = p.locator('#history-panel nav button');
       await nav.first().waitFor();
       assert.equal(await nav.count(), 4);
+      const previewStart = performance.now();
       await nav.last().click();
-      await p.waitForSelector('#history-panel .ag-cell');
+      await p.locator('#history-panel .ag-cell').filter({hasText: /^185$/}).first().waitFor();
+      console.log({ firstPopulatedPreviewMs: Math.round(performance.now()-previewStart) });
       if (process.argv[3]) await p.screenshot({ path: path.join(process.argv[3], 'large.png') });
       p.on('dialog', (d) => d.accept());
       await Promise.all([p.waitForEvent('load'), p.click('[data-op=restore]')]);

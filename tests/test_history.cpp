@@ -182,7 +182,7 @@ TEST_CASE("File History no-op clears dirty state and stale bytes refuse edits", 
 
 TEST_CASE("Per-parent history shares a catalog only within that directory", "[history]") {
   Reset reset;
-  select_store("");
+  select_store("auto");
   auto root = fs::temp_directory_path() / ("csv-catalog-" + std::to_string(
       std::chrono::steady_clock::now().time_since_epoch().count()));
   fs::create_directories(root / "second");

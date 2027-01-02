@@ -7,13 +7,13 @@
 namespace csvzall::viewer::local {
 bool enabled() {
   auto setting = std::getenv("CSVZALL_HISTORY_DIR");
-  return !setting || (*setting && std::string_view(setting) != "off");
+  return setting && *setting && std::string_view(setting) != "off";
 }
 namespace {
 std::string configured_db() {
   if (!enabled()) throw std::runtime_error("File History disabled");
   auto dir = std::getenv("CSVZALL_HISTORY_DIR");
-  if (!dir) return {};
+  if (std::string_view(dir) == "auto") return {};
   fs::path root(dir);
   if (!root.is_absolute())
     throw std::runtime_error("Choose an absolute local history directory");
