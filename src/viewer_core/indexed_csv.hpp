@@ -20,6 +20,8 @@
 
 namespace csvzall::viewer {
 
+csv::CSVFormat InferSampleFormat(const std::string& sample, bool complete, csv::CSVFormat format);
+
 struct CsvColumnDescriptor {
   std::string id;
   std::string name;

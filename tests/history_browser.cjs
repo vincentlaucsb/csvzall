@@ -76,7 +76,17 @@ async function open(page) {
   const original = p.waitForEvent('download');
   await p.click('[data-op=export]');
   assert.equal(fs.readFileSync(await (await original).path(), 'utf8'), a);
-  console.log('preview, compare, export, restore and original bytes OK');
+  // The selected document still supports a new preview and export after deletion.
+  fs.unlinkSync(file);
+  await nav.nth(1).click();
+  await p.waitForSelector('#history-panel .ag-cell');
+  await nav.last().click();
+  await p.locator('#history-panel .ag-cell').filter({hasText:/^185$/}).first().waitFor();
+  const missing = p.waitForEvent('download');
+  await p.click('[data-op=export]');
+  assert.equal(fs.readFileSync(await (await missing).path(), 'utf8'), a);
+  assert.equal(fs.existsSync(file), false);
+  console.log('preview, compare, export, restore and missing-source recovery OK');
 })()
   .catch((e) => {
     console.error(e.message.split('token=')[0]);

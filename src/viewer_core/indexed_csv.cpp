@@ -260,6 +260,28 @@ csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format)
   std::string sample(256 * 1024, '\0');
   input.read(sample.data(), static_cast<std::streamsize>(sample.size()));
   sample.resize(static_cast<std::size_t>(input.gcount()));
+  return InferSampleFormat(sample, input.eof(), std::move(format));
+}
+
+std::string GenerateSaveToken() {
+  std::random_device rd;
+  std::uniform_int_distribution<unsigned int> dist(0, 255);
+  static constexpr char hex[] = "0123456789abcdef";
+
+  std::string token;
+  token.reserve(32);
+  for (int i = 0; i < 16; ++i) {
+    const auto byte = dist(rd);
+    token.push_back(hex[(byte >> 4) & 0x0f]);
+    token.push_back(hex[byte & 0x0f]);
+  }
+  return token;
+}
+
+}  // namespace
+
+csv::CSVFormat InferSampleFormat(const std::string& sample, bool complete, csv::CSVFormat format) {
+  const bool infer_quote = format.is_quoting_enabled() && format.get_quote_char() == '"';
   format = InferViewerDelimiter(sample, std::move(format));
 
   // Single quoting requires positive evidence. Avoid opening a second
@@ -291,7 +313,7 @@ csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format)
         for (++i; i < sample.size(); ++i) {
           if (sample[i] != quote) { structural = structural || boundary(sample[i]); continue; }
           if (i + 1 < sample.size() && sample[i + 1] == quote) { ++i; continue; }
-          if ((i + 1 < sample.size() ? boundary(sample[i + 1]) : input.eof()) && (!require_structure || structural)) ++count;
+          if ((i + 1 < sample.size() ? boundary(sample[i + 1]) : complete) && (!require_structure || structural)) ++count;
           break;
         }
       }
@@ -302,23 +324,6 @@ csv::CSVFormat InferViewerFormat(const std::string& path, csv::CSVFormat format)
   if (evidence('"', false) == 0 && evidence('\'', true) > 0 && delimiter != '\'') format.quote('\'');
   return format;
 }
-
-std::string GenerateSaveToken() {
-  std::random_device rd;
-  std::uniform_int_distribution<unsigned int> dist(0, 255);
-  static constexpr char hex[] = "0123456789abcdef";
-
-  std::string token;
-  token.reserve(32);
-  for (int i = 0; i < 16; ++i) {
-    const auto byte = dist(rd);
-    token.push_back(hex[(byte >> 4) & 0x0f]);
-    token.push_back(hex[byte & 0x0f]);
-  }
-  return token;
-}
-
-}  // namespace
 
 CsvIndexedFile CsvIndexedFile::Open(
     const std::string& input_path,

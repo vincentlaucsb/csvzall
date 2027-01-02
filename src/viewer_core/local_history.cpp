@@ -40,11 +40,11 @@ fs::path directory(const fs::path& source) {
   return db.empty() ? fs::absolute(source).parent_path() / ".history"
                     : fs::u8path(db).parent_path();
 }
-Store connect(const fs::path& source) {
+Store connect(const fs::path& source, bool create) {
   auto folder = directory(source);
-  fs::create_directories(folder);
+  if (create) fs::create_directories(folder);
   auto path = (folder / (configured_db().empty() ? "history.db" : "revisions.sqlite")).u8string();
-  return checked(sqlite_store(std::string(path.begin(), path.end())));
+  return checked(sqlite_store(std::string(path.begin(), path.end()), create));
 }
 Observation read(const fs::path& p) { return checked(observe_file(p)); }
 bool verify_move(const fs::path& from, const fs::path& to) {
@@ -60,12 +60,15 @@ bool verify_move(const fs::path& from, const fs::path& to) {
 }
 Resolution capture(Store s, const Observation& o, Follow mode) {
   auto path = fs::u8path(o.path);
-  auto result = wait(open_file(s, path, {zstd(), mode, true}));
+  auto observe = [](std::string name) -> Task<Observation> {
+    co_return observe_file(fs::u8path(name));
+  };
+  auto result = wait(resolve(s, o, observe, {zstd(), mode, true}));
   if (!result.document) return result;
-  if (read(path) != o)
-    throw std::runtime_error("source file changed externally; retry");
-  if (bind_file(path).id() != result.document->id())
+  auto file = bind_file(path);
+  if (file.id() != result.document->id())
     throw std::runtime_error("Review File History before saving");
+  wait(file.capture(o));
   return result;
 }
 File bind_file(const fs::path& path) {

@@ -2,6 +2,7 @@
 #include <fstream>
 #include <sqlite3.h>
 
+#include "pipeline/commands/view/history_preview.hpp"
 #include "viewer_core/indexed_csv.hpp"
 #include "viewer_core/local_history.hpp"
 using namespace csvzall::viewer;
@@ -136,10 +137,13 @@ TEST_CASE("File History separates copies and refuses an ambiguous move", "[histo
   const Bytes bytes = "weight\r\n185";
   std::ofstream(source, std::ios::binary) << bytes;
   auto key = bind_file(source).id();
+  REQUIRE(wait(bind_file(source).list()).empty());
+  wait(bind_file(source).capture());
   fs::rename(source, moved);
   REQUIRE(bind_file(moved).id() == key);
   fs::copy_file(moved, copy);
   REQUIRE(bind_file(copy).id() != key);
+  wait(bind_file(copy).capture());
   fs::rename(moved, other);
   fs::remove(copy);
   REQUIRE_THROWS(bind_file(other));
@@ -202,4 +206,42 @@ TEST_CASE("Per-parent history shares a catalog only within that directory", "[hi
   REQUIRE(wait(histories(connect(root / "a.csv"))).size() == 2);
   REQUIRE(wait(histories(connect(root / "second" / "a.csv"))).size() == 1);
   fs::remove_all(root);
+}
+
+TEST_CASE("History pages use parsed offsets and isolate duplicate revision IDs", "[history]") {
+  namespace preview = csvzall::pipeline::commands::view_internal;
+  preview::Preview pages;
+  httplib::Request request;
+  request.is_connection_closed = []{ return false; };
+  auto source = [](std::string name, Bytes text) {
+    Document doc(memory_store(), name);
+    auto revision = wait(doc.commit(std::move(text)));
+    return preview::HistorySource{{"store", "deleted.csv", name, revision.id, "", 0},
+                                  [doc]{ return doc; }, false};
+  };
+  auto first = source("a", "a;b\r\n\"hello\r\n\"\"world\"\"\";x\r\nend;y");
+  auto other = source("b", "c,d\n'first,part',x\nlast,value");
+  REQUIRE(first.key.revision == other.key.revision);
+  auto a = pages.page(first, 0, request);
+  REQUIRE(a["rows"][0][0] == "hello\r\n\"world\"");
+  REQUIRE(a["rows"][1][0] == "end");
+  REQUIRE(a["count"] == 2);
+  auto b = pages.page(other, 0, request);
+  REQUIRE(b["rows"][0][0] == "first,part");
+  REQUIRE(b["rows"][0][1] == "x");
+  auto empty = source("empty", "");
+  REQUIRE(pages.page(empty, 0, request)["count"] == 0);
+  auto wide = source("wide", "id,text\n1,a\n2,b\n3," + Bytes(700000,'z'));
+  auto page = pages.page(wide, 0, request);
+  REQUIRE(page["rows"][2][1].get<std::string>().size() == 700000);
+  first.key.session = other.key.session = "viewer";
+  first.key.serial = 1;
+  other.key.serial = 2;
+  REQUIRE(pages.page(other, 0, request)["rows"] == b["rows"]);
+  REQUIRE_THROWS(pages.page(first, 0, request));
+  pages.release("viewer", 1);
+  REQUIRE(pages.cursor);
+  pages.release("viewer", 2);
+  REQUIRE_FALSE(pages.cursor);
+  REQUIRE_THROWS(pages.page(other, 0, request));
 }

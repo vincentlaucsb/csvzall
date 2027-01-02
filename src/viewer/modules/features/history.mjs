@@ -37,13 +37,14 @@ export function mountHistory(shell) {
   const find = selector => dialog.querySelector(selector);
   const select = find('select'), nav = find('nav'), message = find('output');
   const button = op => find('[data-op=' + op + ']');
-  let catalog, grid, revision, controller;
+  const session = crypto.randomUUID();
+  let catalog, grid, revision, controller, listing, serial = 0;
   const current = () => catalog.docs[select.selectedIndex];
   async function request(action, extra = {}, signal) {
     const token = new URLSearchParams(location.search).get('token');
-    const response = await fetch('/api/history', { method:'POST', signal,
+    const response = await fetch('/api/history', { method:'POST', signal, keepalive:action==='release',
       headers:{'X-Session-Token': token, 'Content-Type':'application/json'},
-      body:JSON.stringify({action, doc:select.value, revision, path:catalog && current()?.path, ...extra}) });
+      body:JSON.stringify({action, doc:select.value, revision, session, serial, path:catalog && current()?.path, ...extra}) });
     if (!response.ok) throw new Error(await response.text());
     return action === 'export' ? response.blob() : response.json();
   }
@@ -52,24 +53,37 @@ export function mountHistory(shell) {
   }
   function clear() {
     controller?.abort();
+    if (controller) request('release').catch(() => {});
+    controller = undefined;
     grid?.destroy();
     grid = revision = undefined;
   }
   async function preview(item, target) {
     clear();
     revision = item.id;
+    ++serial;
     const {signal} = controller = new AbortController();
     for (const b of nav.children) b.setAttribute('aria-pressed', b === target);
     message.textContent = item.size.toLocaleString() + ' bytes · Read-only preview';
-    const first = await request('page', {}, signal);
+    let first;
+    try { first = await request('page', {}, signal); }
+    catch (error) { if (!signal.aborted) report(error); return; }
     if (signal.aborted) return;
+    const columns = headers => headers.map((headerName,i) =>
+      ({headerName, field:String(i), sortable:false, flex:1, minWidth:100}));
+    let width = first.headers.length;
     grid = shell.createGrid(find('main > div'), {
-      rowModelType:'infinite', cacheBlockSize:200, maxBlocksInCache:4,
-      columnDefs:first.headers.map((headerName,i) => ({headerName, field:String(i), sortable:false, flex:1, minWidth:100})),
+      rowModelType:'infinite', cacheBlockSize:200, maxBlocksInCache:4, maxConcurrentDatasourceRequests:1,
+      columnDefs:columns(first.headers),
       datasource:{ async getRows(p) {
         try {
           const page = p.startRow ? await request('page',{offset:p.startRow},signal) : first;
-          if (!signal.aborted) p.successCallback(page.rows,page.count ?? undefined);
+          if (signal.aborted) return;
+          if (page.headers.length > width) {
+            width = page.headers.length;
+            grid.setGridOption('columnDefs', columns(page.headers));
+          }
+          p.successCallback(page.rows,page.count ?? undefined);
         } catch(error) { if (!signal.aborted) { p.failCallback(); report(error); } }
       }}
     });
@@ -99,7 +113,12 @@ export function mountHistory(shell) {
     }
   }
   async function refresh(action) {
-    catalog = await request(action);
+    if (!dialog.open) return;
+    listing?.abort();
+    const {signal} = listing = new AbortController();
+    const result = await request(action, {}, signal);
+    if (signal.aborted || !dialog.open) return;
+    catalog = result;
     select.replaceChildren(...catalog.docs.map(doc => {
       const date = doc.revisions.at(-1)?.time;
       const label = (catalog.candidates?.includes(doc.id) ? 'Possible match · ' : '') + (doc.path || doc.id) +
@@ -117,20 +136,23 @@ export function mountHistory(shell) {
       return;
     }
     if (!revision) throw new Error('Select a revision first.');
+    const {signal} = controller;
     if (action === 'compare') {
-      const selected = revision;
-      const r = await request(action);
-      if (selected !== revision) return;
+      const r = await request(action, {}, signal);
+      if (signal.aborted) return;
       message.textContent = r.equal ? 'Identical to disk' : 'First difference at byte ' + r.offset +
         ' · Revision ' + r.saved + ' bytes · Disk ' + r.disk + ' bytes';
     } else if (action === 'export') {
       const link = document.createElement('a');
       link.download = 'revision-' + revision + '.csv';
-      link.href = URL.createObjectURL(await request(action));
+      const blob = await request(action, {}, signal);
+      if (signal.aborted) return;
+      link.href = URL.createObjectURL(blob);
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     } else if (action === 'restore') {
       await shell.finishEditing();
+      if (signal.aborted) return;
       if (shell.dirty || shell.saving) throw new Error('Save your edits first.');
       if (confirm('Replace this file with revision #' + revision + '? The current bytes will remain in history.')) {
         const result = await request(action,{confirmed:true});
@@ -140,8 +162,12 @@ export function mountHistory(shell) {
     }
   }
   select.onchange = display;
-  dialog.onclose = clear;
-  for (const b of dialog.querySelectorAll('[data-op]')) b.onclick = () => act(b.dataset.op).catch(report);
+  dialog.onclose = () => { listing?.abort(); clear(); };
+  window.addEventListener('pagehide', clear, {once:true});
+  for (const b of dialog.querySelectorAll('[data-op]')) b.onclick = () => {
+    const selected = controller;
+    act(b.dataset.op).catch(error => { if (selected === controller) report(error); });
+  };
   launch.onclick = () => {dialog.showModal(); initial.then(() => refresh('list')).catch(report);};
   const initial = request('observe').then(r => {
     if (r.previous || r.candidates?.length) launch.textContent = 'File History · Review';
