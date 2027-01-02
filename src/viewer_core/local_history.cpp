@@ -1,28 +1,55 @@
 #include "local_history.hpp"
 
 #include <cstdlib>
+#include <mutex>
 #include <history/sqlite.hpp>
 
 namespace csvzall::viewer::local {
 bool enabled() {
-  auto dir = std::getenv("CSVZALL_HISTORY_DIR");
-  return dir && *dir;
+  auto setting = std::getenv("CSVZALL_HISTORY_DIR");
+  return !setting || (*setting && std::string_view(setting) != "off");
 }
-fs::path directory() {
+namespace {
+std::string configured_db() {
   if (!enabled()) throw std::runtime_error("File History disabled");
-  fs::path dir(std::getenv("CSVZALL_HISTORY_DIR"));
-  if (!dir.is_absolute())
+  auto dir = std::getenv("CSVZALL_HISTORY_DIR");
+  if (!dir) return {};
+  fs::path root(dir);
+  if (!root.is_absolute())
     throw std::runtime_error("Choose an absolute local history directory");
-  fs::create_directories(dir);
-  return dir;
+  auto path = (root / "revisions.sqlite").u8string();
+  return {path.begin(), path.end()};
 }
-Store connect() {
-  auto path = (directory() / "revisions.sqlite").u8string();
+const Context& context() {
+  static const auto automatic = Context::SqliteStorage({.track_replacements = true});
+  auto database = configured_db();
+  if (database.empty()) return automatic;
+  // Preserve the earlier explicit workspace database and its retention policy.
+  static std::mutex guard;
+  static std::map<std::string, Context> configured;
+  std::lock_guard lock(guard);
+  auto found = configured.find(database);
+  if (found != configured.end()) return found->second;
+  return configured.emplace(database, Context::SqliteStorage({
+      .database = database, .codec = zstd(), .retention = keep_last(1000),
+      .track_replacements = true})).first->second;
+}
+}  // namespace
+fs::path directory(const fs::path& source) {
+  auto db = configured_db();
+  return db.empty() ? fs::absolute(source).parent_path() / ".history"
+                    : fs::u8path(db).parent_path();
+}
+Store connect(const fs::path& source) {
+  auto folder = directory(source);
+  fs::create_directories(folder);
+  auto path = (folder / (configured_db().empty() ? "history.db" : "revisions.sqlite")).u8string();
   return checked(sqlite_store(std::string(path.begin(), path.end())));
 }
 Observation read(const fs::path& p) { return checked(observe_file(p)); }
 bool verify_move(const fs::path& from, const fs::path& to) {
-  auto s = connect();
+  if (directory(from) != directory(to)) return false;
+  auto s = connect(from);
   for (auto& item : wait(histories(s))) {
     if (fs::u8path(item.path) != fs::absolute(from).lexically_normal())
       continue;
@@ -42,11 +69,7 @@ Resolution capture(Store s, const Observation& o, Follow mode) {
   return result;
 }
 File bind_file(const fs::path& path) {
-  auto db = (directory() / "revisions.sqlite").u8string();
   auto name = path.u8string();
-  return wait(history::open(std::string(name.begin(), name.end()),
-      {.storage = sqlite(std::string(db.begin(), db.end())),
-       .codec = zstd(), .retention = keep_last(1000),
-       .track_replacements = true}));
+  return wait(context().open(std::string(name.begin(), name.end())));
 }
 }  // namespace csvzall::viewer::local

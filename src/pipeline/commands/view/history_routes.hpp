@@ -25,7 +25,7 @@ struct Preview {
   Scratch temp;
   std::optional<::csvzall::viewer::CsvIndexedFile> csv;
   history::Id selected = 0;
-  HistoryJson page(history::Document& doc, history::Id id,
+  HistoryJson page(const fs::path& source, history::Document& doc, history::Id id,
                    std::uint64_t offset) {
     if (offset > 512ull * 1024 * 1024)
       throw std::runtime_error("Invalid preview offset");
@@ -33,7 +33,7 @@ struct Preview {
       csv.reset();
       selected = 0;
       if (temp.path.empty())
-        temp.path = local::directory() / (GenerateSessionToken() + ".csv");
+        temp.path = local::directory(source) / (GenerateSessionToken() + ".csv");
       temp.write(local::wait(doc.restore(id)));
       csv.emplace(::csvzall::viewer::CsvIndexedFile::Open(temp.path.string(),
                                                           csv::CSVFormat()));
@@ -56,7 +56,7 @@ inline void HistoryRequest(CsvViewData& data, Preview& preview, bool editable,
   auto op = body.at("action").get<std::string>();
   auto key = body.value("doc", std::string{});
   auto id = std::stoull(body.value("revision", "0"));
-  auto store = local::connect();
+  auto store = local::connect(data.input_path());
   Document doc(store, key, zstd());
   HistoryJson result = HistoryJson::object();
   fs::path path = data.input_path();
@@ -64,7 +64,7 @@ inline void HistoryRequest(CsvViewData& data, Preview& preview, bool editable,
     response.set_content(wait(doc.restore(id)), "application/octet-stream");
     return;
   } else if (op == "page") {
-    result = preview.page(doc, id, body.value("offset", 0ull));
+    result = preview.page(path, doc, id, body.value("offset", 0ull));
   } else if (op == "compare") {
     auto disk = local::read(path).bytes;
     auto saved = wait(doc.restore(id));

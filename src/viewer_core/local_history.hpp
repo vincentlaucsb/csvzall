@@ -20,8 +20,8 @@ T wait(Task<T> t) {
 }
 struct SavedWithWarning : std::runtime_error { using std::runtime_error::runtime_error; };
 bool enabled();
-fs::path directory();
-Store connect();
+fs::path directory(const fs::path& source);
+Store connect(const fs::path& source);
 Observation read(const fs::path&);
 bool verify_move(const fs::path& from, const fs::path& to);
 Resolution capture(Store, const Observation&,

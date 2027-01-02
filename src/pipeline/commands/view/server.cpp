@@ -631,7 +631,7 @@ void ViewServer::RegisterCsvRoutes() {
                          if (::csvzall::viewer::local::enabled() && impl_->data->source_changed()) {
                            namespace local = ::csvzall::viewer::local;
                            auto observed = history::observe_file(impl_->data->input_path());
-                           if (observed) local::capture(local::connect(), *observed);
+                           if (observed) local::capture(local::connect(impl_->data->input_path()), *observed);
                            else if (observed.error() != history::Error::missing_file)
                              throw std::runtime_error("File History could not verify external bytes");
                          }

@@ -11,11 +11,12 @@ void select_store(const std::string& path) {
 #ifdef _WIN32
   _putenv_s("CSVZALL_HISTORY_DIR", path.c_str());
 #else
-  setenv("CSVZALL_HISTORY_DIR", path.c_str(), 1);
+  if (path.empty()) unsetenv("CSVZALL_HISTORY_DIR");
+  else setenv("CSVZALL_HISTORY_DIR", path.c_str(), 1);
 #endif
 }
 struct Reset {
-  std::string old = enabled() ? std::getenv("CSVZALL_HISTORY_DIR") : "";
+  std::string old = std::getenv("CSVZALL_HISTORY_DIR") ? std::getenv("CSVZALL_HISTORY_DIR") : "";
   ~Reset() { select_store(old); }
 };
 }  // namespace
@@ -50,7 +51,7 @@ TEST_CASE("Real CSV save records exact bytes and fails closed", "[history]") {
   auto b = read(file).bytes;
   REQUIRE(b.find("1850") != Bytes::npos);
   {
-    auto s = connect();
+    auto s = connect(file);
     auto doc = *wait(open_file(s, file, {zstd()})).document;
     auto items = wait(doc.list());
     REQUIRE(items.size() == 2);
@@ -82,7 +83,7 @@ TEST_CASE("Independent stores observe disk without interpreting timestamps",
   auto time = fs::last_write_time(file);
   for (auto& path : {desktop, mobile}) {
     select_store(path);
-    auto s = connect();
+    auto s = connect(file);
     REQUIRE(capture(s, read(file)).document);
   }
   select_store(desktop);
@@ -93,7 +94,7 @@ TEST_CASE("Independent stores observe disk without interpreting timestamps",
   fs::rename(tmp, file);
   for (auto& path : {mobile, desktop}) {
     select_store(path);
-    auto s = connect();
+    auto s = connect(file);
     capture(s, read(file));
     auto doc = *capture(s, read(file)).document;
     auto items = wait(doc.list());
@@ -105,7 +106,7 @@ TEST_CASE("Independent stores observe disk without interpreting timestamps",
   Id external;
   DocumentId key;
   {
-    auto s = connect();
+    auto s = connect(file);
     auto doc = *capture(s, read(file)).document;
     key = doc.id();
     auto list = wait(doc.list());
@@ -115,7 +116,7 @@ TEST_CASE("Independent stores observe disk without interpreting timestamps",
   }
   fs::remove(file);
   {
-    Document doc(connect(), key, zstd());
+    Document doc(connect(file), key, zstd());
     REQUIRE(wait(doc.list()).back().info.origin == Origin::restore);
     REQUIRE(wait(doc.restore(external)) == c);
     REQUIRE_FALSE(fs::exists(file));
@@ -143,7 +144,7 @@ TEST_CASE("File History separates copies and refuses an ambiguous move", "[histo
   fs::remove(copy);
   REQUIRE_THROWS(bind_file(other));
   REQUIRE(read(other).bytes == bytes);
-  REQUIRE(wait(histories(connect())).size() == 2);
+  REQUIRE(wait(histories(connect(other))).size() == 2);
   fs::remove_all(dir);
 }
 
@@ -177,4 +178,28 @@ TEST_CASE("File History no-op clears dirty state and stale bytes refuse edits", 
     REQUIRE(read(file).bytes == disk);
   }
   fs::remove_all(dir);
+}
+
+TEST_CASE("Per-parent history shares a catalog only within that directory", "[history]") {
+  Reset reset;
+  select_store("");
+  auto root = fs::temp_directory_path() / ("csv-catalog-" + std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(root / "second");
+  for (auto p : {root / "a.csv", root / "b.csv", root / "second" / "a.csv"}) {
+    std::ofstream(p, std::ios::binary) << "weight\r\n185";
+    auto data = CsvIndexedFile::Open(p.string(), csv::CSVFormat());
+    data.edit_cell(0, data.column_ids()[0], "1850");
+    data.save({});
+    REQUIRE(fs::exists(p.parent_path() / ".history" / "history.db"));
+    auto reopened = bind_file(p);
+    auto rows = wait(reopened.list());
+    REQUIRE(rows.size() == 2);
+    REQUIRE(wait(reopened.restore(rows.front().id)) == "weight\r\n185");
+    REQUIRE(wait(reopened.restore(rows.front().id, true)).saved);
+    REQUIRE(read(p).bytes == "weight\r\n185");
+  }
+  REQUIRE(wait(histories(connect(root / "a.csv"))).size() == 2);
+  REQUIRE(wait(histories(connect(root / "second" / "a.csv"))).size() == 1);
+  fs::remove_all(root);
 }

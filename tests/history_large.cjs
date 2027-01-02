@@ -14,7 +14,7 @@ async function trial(browser, enabled) {
   fs.writeFileSync(file, rows);
   const child = spawn(exe, ['view', file, '--edit', '--no-open', '--startup-json'], {
     windowsHide: true,
-    env: { ...process.env, CSVZALL_HISTORY_DIR: enabled ? path.join(dir, 'store') : '' },
+    env: { ...process.env, CSVZALL_HISTORY_DIR: enabled ? path.join(dir, 'store') : 'off' },
   });
   child.stderr.resume();
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
